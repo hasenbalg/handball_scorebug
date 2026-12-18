@@ -209,3 +209,4 @@ redis_data
 caddy_config
 caddy_data
 dump.rdb
+backups/

@@ -762,6 +762,7 @@ class ExportReportTest(unittest.TestCase):
         flask_stub.Flask = _App
         flask_stub.render_template = lambda *a, **k: ""
         flask_stub.Response = lambda body, **k: body
+        flask_stub.request = _types.SimpleNamespace(sid="test-sid")
         sys.modules["flask"] = flask_stub
         fso = _types.ModuleType("flask_socketio")
         fso.emit = lambda *a, **k: None

@@ -2,7 +2,7 @@ import json
 import os
 import time
 import redis
-from dataclasses import dataclass, asdict, field
+from dataclasses import dataclass, asdict, field, fields
 from suspension import Suspension
 from card import Card
 
@@ -19,6 +19,43 @@ REDIS_KEY = "scoreboard_state"
 def _player_key(player) -> str:
     """Normalize a player identifier: '#7', ' 7 ' and '7' are the same player."""
     return str(player).strip().lstrip("#")
+
+
+MAX_CAS_RETRIES = 5
+
+
+def mutate(fn):
+    """Atomic load-modify-save with optimistic concurrency control.
+
+    ``fn(state)`` is applied to a freshly loaded state and written back
+    inside a Redis WATCH/MULTI transaction; if anyone else touched the
+    blob in the meantime the whole transaction is retried on the new
+    state. Without this, the timer thread's per-second
+    load->tick->save could interleave with a handler's
+    load->mutate->save and silently drop the handler's change
+    (lost update) — e.g. a goal vanishing on the next tick.
+
+    fn must be safe to re-run: a retry discards the previous attempt's
+    in-memory effects (the periodic buzzer emit inside update_time is
+    the only known side effect; worst case it can fire twice under
+    contention at period end).
+    """
+    for _ in range(MAX_CAS_RETRIES):
+        try:
+            with r.pipeline() as pipe:
+                pipe.watch(REDIS_KEY)
+                state = ScoreboardState._from_raw(pipe.get(REDIS_KEY))
+                state.update_time()
+                state.update_timeouts()
+                fn(state)
+                pipe.multi()
+                pipe.set(REDIS_KEY, json.dumps(asdict(state)))
+                pipe.execute()
+            return state
+        except redis.WatchError:
+            continue  # concurrent writer: reload and re-apply
+    raise RuntimeError(
+        f"scoreboard state: {MAX_CAS_RETRIES} concurrent-write retries exhausted")
 
 # Period definitions are per-state (see ScoreboardState.period_definitions);
 # the match configuration (#10) decides halves length, overtime and the
@@ -122,8 +159,7 @@ class ScoreboardState:
 
     # ----- Persistence -----
     @classmethod
-    def load(cls) -> "ScoreboardState":
-        raw = r.get(REDIS_KEY)
+    def _from_raw(cls, raw) -> "ScoreboardState":
         if raw is None:
             return cls()
 
@@ -194,7 +230,15 @@ class ScoreboardState:
         data["home_cards"] = make_cards_list(data["home_cards"])
         data["away_cards"] = make_cards_list(data["away_cards"])
 
-        return cls(**data)
+        # Unknown keys (e.g. a blob written by a newer version after a
+        # rollback) are ignored instead of crashing __init__ — one bad
+        # write must not take down every page and the timer thread.
+        known = {fl.name for fl in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+    @classmethod
+    def load(cls) -> "ScoreboardState":
+        return cls._from_raw(r.get(REDIS_KEY))
 
     def save(self):
         self.update_time()

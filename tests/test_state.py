@@ -833,6 +833,103 @@ class ShortNameTest(unittest.TestCase):
         self.assertEqual(d["away_display_name"], "")
         self.assertEqual(d["home_team"], "Füchse Berlin")  # control keeps full name
 
+
+class _FakePipe:
+    """Minimal WATCH/MULTI semantics for testing mutate()."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.queue = []
+
+    def watch(self, key):
+        self.watched = key
+
+    def get(self, key):
+        return self.owner.store.get(key)
+
+    def multi(self):
+        self.in_multi = True
+
+    def set(self, key, value):
+        self.queue.append((key, value))
+
+    def execute(self):
+        if self.owner.fails_left > 0:
+            self.owner.fails_left -= 1
+            raise state_mod.redis.WatchError()
+        for k, v in self.queue:
+            self.owner.store[k] = v
+        return [True] * len(self.queue)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeRedis:
+    def __init__(self, fails_left=0):
+        self.store = {}
+        self.fails_left = fails_left
+
+    def get(self, key):
+        return self.store.get(key)
+
+    def pipeline(self):
+        return _FakePipe(self)
+
+
+class MutateCASTest(unittest.TestCase):
+    """mutate() must never lose a concurrent update (timer tick vs handler)."""
+
+    def _mutate(self, fake, fn):
+        old = state_mod.r
+        state_mod.r = fake
+        try:
+            return state_mod.mutate(fn)
+        finally:
+            state_mod.r = old
+
+    def test_clean_write(self):
+        fake = _FakeRedis()
+        s = self._mutate(fake, lambda st: setattr(st, "home_score", 5))
+        self.assertEqual(s.home_score, 5)
+        self.assertEqual(json.loads(fake.store[state_mod.REDIS_KEY])["home_score"], 5)
+
+    def test_watch_error_retries_and_reapplies(self):
+        fake = _FakeRedis(fails_left=1)
+        calls = []
+
+        def bump(st):
+            calls.append(1)
+            st.home_score += 1
+
+        s = self._mutate(fake, bump)
+        self.assertEqual(len(calls), 2)  # first attempt aborted, second committed
+        self.assertEqual(s.home_score, 1)
+        self.assertEqual(json.loads(fake.store[state_mod.REDIS_KEY])["home_score"], 1)
+
+    def test_retries_are_bounded(self):
+        fake = _FakeRedis(fails_left=99)
+        with self.assertRaises(RuntimeError):
+            self._mutate(fake, lambda st: None)
+
+    def test_unknown_blob_keys_are_ignored(self):
+        # A newer writer (or a corrupted/manual write) must not crash
+        # every load: unknown fields are dropped, known ones kept.
+        fake = _FakeRedis()
+        fake.store[state_mod.REDIS_KEY] = json.dumps(
+            {"home_score": 7, "poison": 1, "future_field": "x"})
+        old = state_mod.r
+        state_mod.r = fake
+        try:
+            s = ScoreboardState.load()
+        finally:
+            state_mod.r = old
+        self.assertEqual(s.home_score, 7)
+
+
 class SideChangeDataSwapTest(unittest.TestCase):
     """side_change must move ALL per-team data with the teams."""
 

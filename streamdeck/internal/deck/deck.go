@@ -26,10 +26,10 @@ var PIDs = map[uint16]Model{
 	0x006D: {Name: "Stream Deck Original (V2)", Keys: 15, Cols: 5, W: 72, H: 72, JPEG: true, Report: 1024},
 	0x0080: {Name: "Stream Deck MK2", Keys: 15, Cols: 5, W: 72, H: 72, JPEG: true, Report: 1024},
 	0x00A5: {Name: "Stream Deck MK2 (scissor)", Keys: 15, Cols: 5, W: 72, H: 72, JPEG: true, Report: 1024},
-	0x006C: {Name: "Stream Deck XL", Keys: 32, Cols: 8, W: 96, H: 96, JPEG: true, Report: 1024},
-	0x008F: {Name: "Stream Deck XL (V2)", Keys: 32, Cols: 8, W: 96, H: 96, JPEG: true, Report: 1024},
+	0x006C: {Name: "Stream Deck XL (Expanded 32-Key)", Keys: 32, Cols: 8, W: 96, H: 96, JPEG: true, Report: 1024},
+	0x008F: {Name: "Stream Deck XL 2022 (Expanded 32-Key)", Keys: 32, Cols: 8, W: 96, H: 96, JPEG: true, Report: 1024},
 	0x00B9: {Name: "Stream Deck MK2 module", Keys: 15, Cols: 5, W: 72, H: 72, JPEG: true, Report: 1024},
-	0x00BA: {Name: "Stream Deck XL module", Keys: 32, Cols: 8, W: 96, H: 96, JPEG: true, Report: 1024},
+	0x00BA: {Name: "Stream Deck Module 32 (XL family)", Keys: 32, Cols: 8, W: 96, H: 96, JPEG: true, Report: 1024},
 }
 
 // Transport abstracts the HID device so the protocol is testable

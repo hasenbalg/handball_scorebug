@@ -28,8 +28,24 @@ must be produced on a Mac: `./build.sh --darwin`.
 ## Run
 
 ```sh
-./streamdeck-linux-amd64 --host <scorebug-host> --port 80
+./streamdeck-linux-amd64            # that's it — see below
 ```
+
+**Auto-discovery:** without `--host` the controller listens on
+udp/41234 for the scorebug's announcements (the server broadcasts one
+every 3 s and answers a `PROBE` immediately, so discovery takes a
+second). The announcement carries the user-facing port; the source
+address identifies the host. `--host <ip> --port <n>` pins the server
+explicitly and skips discovery; `--discover <secs>` tunes the listen
+window. On a Docker bridge network mDNS would never leave the host,
+which is why this uses plain UDP broadcast + a published port.
+
+**Status window:** on start the binary serves a high-contrast status
+page on a random localhost port and opens it in the browser (an
+Edge/Chrome app window on Windows when available). It shows which
+Stream Deck is connected, the scorebug URL + live connection state,
+the current score/clock and the match log, refreshing every 2 s.
+`--no-window` suppresses it; the URL is always printed to the log.
 
 Linux needs permission to open the HID device — either run as root or
 install a udev rule:
@@ -59,6 +75,11 @@ Keys 1–15 (all decks):
 ```
 
 Keys 16–18 (XL only): undo home TO, undo away TO, skip break.
+
+Supported hardware: Stream Deck Original, Original V2, MK.2, and the
+whole Expanded 32-Key XL family — Stream Deck XL (0x006C), Stream Deck
+XL 2022 (0x008F) and the 32-key Stream Deck Module (0x00BA), which all
+share one HID command set.
 
 Live state on the keys:
 

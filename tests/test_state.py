@@ -578,11 +578,11 @@ class TimeoutQuotaTest(unittest.TestCase):
 
     def test_timeouts_record_period_slot(self):
         self.s.start_timeout_home()                      # 1st Half
-        self.s.next_period()
-        self.s.start_timeout_home()                      # 2nd Half
-        self.s.start_timeout_home()                      # 2nd Half again
-        self.assertEqual(self.s.home_timeouts_taken, ["half1", "half2", "half2"])
-        q = self.s.to_public_dict()["home_timeouts"]
+        self.s.next_period()                             # ends swap: the team
+        self.s.start_timeout_away()                      # 2nd Half, same team
+        self.s.start_timeout_away()                      # 2nd Half again
+        self.assertEqual(self.s.away_timeouts_taken, ["half1", "half2", "half2"])
+        q = self.s.to_public_dict()["away_timeouts"]
         self.assertEqual((q["total"], q["half1"], q["half2"]), (3, 1, 2))
         self.assertFalse(q["over_total"])
         self.assertFalse(q["over_half"])
@@ -832,3 +832,70 @@ class ShortNameTest(unittest.TestCase):
         self.assertEqual(d["home_display_name"], "FÜC")
         self.assertEqual(d["away_display_name"], "")
         self.assertEqual(d["home_team"], "Füchse Berlin")  # control keeps full name
+
+class SideChangeDataSwapTest(unittest.TestCase):
+    """side_change must move ALL per-team data with the teams."""
+
+    def test_all_team_fields_follow_the_team(self):
+        s = ScoreboardState(home_team="A", away_team="B")
+        s.home_score, s.away_score = 3, 1
+        s.home_color, s.away_color = "#111", "#222"
+        s.add_suspension_home("7")
+        s.add_card_home("9", "yellow")
+        s.goal("home", "7")
+        s.start_timeout_home()
+        s.set_passive("home")
+        s.start_shootout("home")
+
+        s.side_change()
+
+        self.assertEqual((s.home_team, s.away_team), ("B", "A"))
+        self.assertEqual((s.home_score, s.away_score), (1, 4))  # goal() added one
+        self.assertEqual((s.home_color, s.away_color), ("#222", "#111"))
+        self.assertEqual(s.away_goal_scorers, ["7"])   # goals follow team A
+        self.assertEqual(s.home_goal_scorers, [])
+        self.assertEqual(len(s.away_suspensions), 1)
+        self.assertEqual(s.away_suspension_counts.get("7"), 1)
+        self.assertIsNone(s.home_suspension_counts.get("7"))
+        self.assertEqual(len(s.away_cards), 1)
+        self.assertEqual(s.away_timeouts_taken, ["half1"])
+        self.assertIsNotNone(s.away_timeout_end)
+        self.assertIsNone(s.home_timeout_end)
+        self.assertEqual(s.passive_team, "away")       # signal follows team A
+        self.assertEqual(s.shootout_starting_team, "away")
+
+    def test_halftime_auto_swap_keeps_scorers_with_teams(self):
+        # The real-world path: 2nd Half entry auto-swaps ends.
+        s = ScoreboardState()
+        s.goal("away", "9")            # team B scores in half 1
+        s.next_period()                # -> 2nd Half, auto side_change
+        self.assertEqual(s.period_name, "2nd Half")
+        s.goal("home", "12")           # team B (now home slot) scores again
+        self.assertEqual(s.home_goal_scorers, ["9", "12"])
+        self.assertEqual(s.away_goal_scorers, [])
+
+    def test_suspension_progression_follows_team_across_sides(self):
+        # 16:5: three suspensions of the SAME PLAYER must accumulate even
+        # across the halftime side change.
+        s = ScoreboardState()
+        s.add_suspension_home("7")
+        s.side_change()                # team moves to the away slot
+        s.add_suspension_away("7")
+        self.assertEqual(s.away_suspension_counts["7"], 2)
+        self.assertIsNone(s.home_suspension_counts.get("7"))
+        s.side_change()                # and back again
+        s.add_suspension_home("7")
+        self.assertEqual(s.home_suspension_counts["7"], 3)
+        self.assertIn("7", s.home_disqualified)
+
+    def test_double_side_change_is_identity(self):
+        from dataclasses import asdict
+        s = ScoreboardState()
+        s.goal("home", "7")
+        s.add_card_away("11", "red")
+        s.set_passive("away")
+        before = asdict(s)
+        s.side_change()
+        s.side_change()
+        self.assertEqual(asdict(s), before)
+

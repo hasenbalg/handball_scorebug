@@ -695,17 +695,42 @@ class ScoreboardState:
         self.shootout_confirmed_winner = None
 
     def side_change(self):
-        tmp_team = self.home_team
-        tmp_color = self.home_color
-        tmp_score = self.home_score
+        """Swap ends: EVERYTHING keyed by home/away must follow the team,
+        not the slot — team names, colors, scores, suspensions (and their
+        progression counts / DQ lists), cards, goal scorers, taken
+        time-outs, running team time-outs, passive signal and shootout
+        state. Halftime auto-swap (next_period) made per-slot data leak
+        across teams: 2nd-half goals landed in the other team's scorer
+        list and the 16:5 three-suspension progression was tracked per
+        slot instead of per team."""
+        def flip(side):
+            if side == "home":
+                return "away"
+            if side == "away":
+                return "home"
+            return side
 
-        self.home_team = self.away_team
-        self.home_color = self.away_color
-        self.home_score = self.away_score
+        pairs = [
+            ("home_team", "away_team"),
+            ("home_color", "away_color"),
+            ("home_score", "away_score"),
+            ("home_suspensions", "away_suspensions"),
+            ("home_suspension_counts", "away_suspension_counts"),
+            ("home_disqualified", "away_disqualified"),
+            ("home_cards", "away_cards"),
+            ("home_goal_scorers", "away_goal_scorers"),
+            ("home_timeouts_taken", "away_timeouts_taken"),
+            ("home_timeout_end", "away_timeout_end"),
+            ("home_shootout", "away_shootout"),
+        ]
+        for a, b in pairs:
+            va, vb = getattr(self, a), getattr(self, b)
+            setattr(self, a, vb)
+            setattr(self, b, va)
 
-        self.away_team = tmp_team
-        self.away_color = tmp_color
-        self.away_score = tmp_score
+        self.passive_team = flip(self.passive_team)
+        self.shootout_starting_team = flip(self.shootout_starting_team)
+        self.shootout_confirmed_winner = flip(self.shootout_confirmed_winner)
 
     # ----- Public dict -----
 

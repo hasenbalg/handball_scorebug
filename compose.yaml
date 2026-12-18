@@ -47,6 +47,20 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - ./caddy_data:/data
       - ./caddy_config:/config
+      - ./streamdeck/releases:/downloads:ro
     depends_on:
       - scorebug
+
+  # One-shot builder for the Stream Deck controller binaries (#69):
+  #   docker compose run --rm builder
+  # drops self-contained executables into ./streamdeck/releases/,
+  # which Caddy serves under /download/ (LAN-only, like everything
+  # else here - see the security model in the README).
+  builder:
+    build:
+      context: ./streamdeck
+      dockerfile: builder.Dockerfile
+    profiles: ["build"]
+    volumes:
+      - ./streamdeck/releases:/src/releases
 

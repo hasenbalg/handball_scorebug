@@ -1,3 +1,8 @@
 :80 {
-    reverse_proxy scorebug:5000
+	handle /download/* {
+		root * /downloads
+		uri strip_prefix /download
+		file_server browse
+	}
+	reverse_proxy scorebug:5000
 }

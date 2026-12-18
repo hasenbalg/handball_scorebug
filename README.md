@@ -175,10 +175,30 @@ redis-cli -p 6399 shutdown nosave
 docker compose up -d
 ```
 
+## Stream Deck controller
+
+The `streamdeck/` directory contains a native Go controller for Elgato
+Stream Deck (Original / V2 / MK.2 / XL): physical buttons drive the
+scoreboard, and the key LCDs paint live match state (team colors,
+time-out quota, clock dots). It replaced the separate
+`handball_streamdeck` Python project (#69).
+
+Self-contained binaries (all dependencies linked in) are built by the
+`builder` container and served by the scorebug over the LAN:
+
+```bash
+docker compose --profile build run --rm builder   # → streamdeck/releases/
+curl -O http://<scorebug-host>/download/streamdeck-linux-amd64
+```
+
+See [streamdeck/README.md](streamdeck/README.md) for wiring, udev
+permissions and the key layout contract.
+
 ## Tests
 
 ```bash
-cd tests && python3 -m unittest discover .
+cd tests && python3 -m unittest discover .   # scorebug
+cd streamdeck && go test ./...               # Stream Deck controller
 ```
 
 ## Roadmap

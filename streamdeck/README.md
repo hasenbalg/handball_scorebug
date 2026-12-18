@@ -102,8 +102,13 @@ positions and Socket.IO payloads. The scorebug's action names are
 `timeout_home`, `timeout_away`, `side_change`, `referee_whistle`,
 `technical_timeout`, `next_period`, `passive_home`, `passive_away`,
 `passive_pass`, `undo_timeout_home`, `undo_timeout_away`,
-`skip_break`. When the scorebug protocol changes, update this file
-and the scorebug together.
+`skip_break`, plus the XL-only block: `passive_clear`,
+`log_delete_last`, `hide_scorebug` (toggle), the 7m shootout set
+(`shootout_start`, `shootout_home/away_goal`, `shootout_home/away_miss`,
+`shootout_undo_home/away`, `shootout_stop`) and `reset` — which the
+deck only emits on a double press within 2 s (first press paints
+"Press Again?"). Bound keys: 15 on a 15-key deck, 30 on XL. When the
+scorebug protocol changes, update this file and the scorebug together.
 
 ## Tests
 

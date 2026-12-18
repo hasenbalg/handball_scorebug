@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -108,29 +109,57 @@ func main() {
 	shown := map[int]layout.Visual{}
 	stateCh := make(chan map[string]any, 1)
 	emitCh := make(chan map[string]any, 16)
+	var uiMu sync.Mutex  // shown + lastState
+	var usbMu sync.Mutex // one USB image writer at a time
+	lastState := map[string]any{}
+
+	paint := func(i int, v layout.Visual) bool {
+		img, err := deck.KeyImage(model, v.Label, v.Color, deck.Dot(v.Dot))
+		if err != nil {
+			log.Printf("render key %d: %v", i, err)
+			return false
+		}
+		usbMu.Lock()
+		defer usbMu.Unlock()
+		if err := deck.SetKeyImage(t, model, i, img); err != nil {
+			log.Printf("upload key %d: %v", i, err)
+			return false
+		}
+		return true
+	}
+
+	snapshot := func() map[string]any {
+		uiMu.Lock()
+		defer uiMu.Unlock()
+		return lastState
+	}
 
 	refresh := func(state map[string]any) {
+		uiMu.Lock()
+		lastState = state
+		uiMu.Unlock()
 		for i := 0; i < bound; i++ {
 			v := layout.KeyVisuals(state, i)
-			if old, ok := shown[i]; ok && old == v {
+			uiMu.Lock()
+			old, ok := shown[i]
+			uiMu.Unlock()
+			if ok && old == v {
 				continue
 			}
-			img, err := deck.KeyImage(model, v.Label, v.Color, deck.Dot(v.Dot))
-			if err != nil {
-				log.Printf("render key %d: %v", i, err)
-				continue
+			if paint(i, v) {
+				uiMu.Lock()
+				shown[i] = v
+				uiMu.Unlock()
 			}
-			if err := deck.SetKeyImage(t, model, i, img); err != nil {
-				log.Printf("upload key %d: %v", i, err)
-				continue
-			}
-			shown[i] = v
 		}
 	}
 
-	// key polling -> emit channel
+	// key polling -> emit channel. Confirm buttons need two presses
+	// within their window; the first paints "Press Again?" and a
+	// timer restores the normal face when the window lapses.
 	go func() {
 		last := make([]bool, model.Keys)
+		confirmAt := make([]time.Time, model.Keys)
 		for {
 			states, err := deck.ReadKeys(t, model)
 			if err != nil {
@@ -145,10 +174,42 @@ func main() {
 					continue
 				}
 				last[k] = pressed
-				if pressed && k < bound {
-					if p := layout.Buttons[k].Press; p != nil {
-						emitCh <- p
+				if !pressed || k >= bound {
+					continue
+				}
+				btn := layout.Buttons[k]
+				if btn.Confirm > 0 {
+					if time.Since(confirmAt[k]) <= btn.Confirm {
+						confirmAt[k] = time.Time{}
+						if p := btn.PressFor(snapshot()); p != nil {
+							emitCh <- p
+						}
+						continue
 					}
+					confirmAt[k] = time.Now()
+					again := layout.Visual{Label: "Press\nAgain?", Color: "#ff4040", Dot: layout.DotRed}
+					if paint(k, again) {
+						uiMu.Lock()
+						shown[k] = again
+						uiMu.Unlock()
+					}
+					idx, win := k, btn.Confirm
+					go func() {
+						time.Sleep(win)
+						if time.Since(confirmAt[idx]) <= win {
+							return // second press (or a new arm) owns the key now
+						}
+						v := layout.KeyVisuals(snapshot(), idx)
+						if paint(idx, v) {
+							uiMu.Lock()
+							shown[idx] = v
+							uiMu.Unlock()
+						}
+					}()
+					continue
+				}
+				if p := btn.PressFor(snapshot()); p != nil {
+					emitCh <- p
 				}
 			}
 		}

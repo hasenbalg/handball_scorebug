@@ -7,14 +7,14 @@
 FROM golang:1.22-alpine
 
 RUN apk add --no-cache \
-        musl-dev libusb-dev eudev-dev pkgconf git \
-        mingw-w64-gcc mingw-w64-mingwrt \
+        gcc musl-dev linux-headers libusb-dev eudev-dev pkgconf git \
+        mingw-w64-gcc \
         upx
 
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download || true
 COPY . .
-RUN go mod download
+RUN go mod download && chmod +x /src/build.sh
 
 CMD ["/src/build.sh"]

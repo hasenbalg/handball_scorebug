@@ -357,7 +357,12 @@ class ScoreboardState:
                 # exactly the same amount and freezes whenever we don't run.
                 advance = min(int(elapsed), max(0, period_cap - self.elapsed_seconds))
                 self.elapsed_seconds += advance
-                self.start_time = now
+                # Advance by whole seconds only: the sub-second remainder
+                # stays on start_time so it carries into the next tick.
+                # Resetting to `now` discarded the loop overhead every tick
+                # (~5-50 ms), making the broadcast clock lose ~10-90 s per
+                # half against real time.
+                self.start_time += advance
 
                 for susp in (*self.home_suspensions, *self.away_suspensions):
                     if isinstance(susp, Suspension):

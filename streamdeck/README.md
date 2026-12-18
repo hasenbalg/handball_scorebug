@@ -41,11 +41,14 @@ window. On a Docker bridge network mDNS would never leave the host,
 which is why this uses plain UDP broadcast + a published port.
 
 **Status window:** on start the binary serves a high-contrast status
-page on a random localhost port and opens it in the browser (an
-Edge/Chrome app window on Windows when available). It shows which
-Stream Deck is connected, the scorebug URL + live connection state,
-the current score/clock and the match log, refreshing every 2 s.
-`--no-window` suppresses it; the URL is always printed to the log.
+page on a random localhost port and opens it in a window: an app-mode
+window (no browser chrome) from Edge/Chrome/msedge on Windows or any
+Chromium-family browser on Linux, otherwise the default handler
+(Firefox opens a tab). If nothing can be launched the URL is printed
+with a hint and you can open it yourself. It shows which Stream Deck
+is connected, the scorebug URL + live connection state, the current
+score/clock and the match log, refreshing every 2 s. `--no-window`
+suppresses the auto-open; the URL is always printed to the log.
 
 Linux needs permission to open the HID device — either run as root or
 install a udev rule:

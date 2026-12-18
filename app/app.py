@@ -1,5 +1,5 @@
-from flask import Flask, render_template, Response
-from flask_socketio import SocketIO
+from flask import Flask, render_template, Response, request
+from flask_socketio import SocketIO, emit
 from state import ScoreboardState, mutate, apply_update
 
 import csv
@@ -16,11 +16,22 @@ app = Flask(__name__)
 socketio = SocketIO(app, cors_allowed_origins="*")
 
 
+_last_broadcast_log_version = None
+
+
 def broadcast_state(state=None):
+    global _last_broadcast_log_version
     if state is None:
         state = ScoreboardState.load()
 
     public = state.to_public_dict()
+    # #63: the match log (up to 1000 entries) is only re-sent when it
+    # actually changed; the connect handler gives every new client the
+    # full state, so an omitted key means "keep what you have".
+    if public["log_version"] == _last_broadcast_log_version:
+        public.pop("match_log", None)
+    else:
+        _last_broadcast_log_version = public["log_version"]
     socketio.emit("state_update", public)
 
 
@@ -76,10 +87,12 @@ def timer_thread():
 
 @socketio.on("connect")
 def start_background_tasks():
-    global _timer_started
     if not getattr(start_background_tasks, "_started", False):
         socketio.start_background_task(timer_thread)
         start_background_tasks._started = True
+    # Full state (incl. match log) to the new client: periodic
+    # broadcasts may omit the log while unchanged (#63).
+    emit("state_update", ScoreboardState.load().to_public_dict(), to=request.sid)
 
 
 if __name__ == "__main__":

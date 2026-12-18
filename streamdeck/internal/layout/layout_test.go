@@ -86,6 +86,34 @@ func TestOverQuotaRedDot(t *testing.T) {
 	}
 }
 
+func TestWhistleAndPassiveDots(t *testing.T) {
+	run := map[string]any{"running": true, "passive_team": "away"}
+	if KeyVisuals(run, 7).Dot != DotWhite {
+		t.Error("whistle key should dot while clock runs")
+	}
+	if KeyVisuals(run, 13).Dot != DotWhite {
+		t.Error("passive-away key should dot when armed")
+	}
+	if KeyVisuals(run, 12).Dot != DotNone {
+		t.Error("passive-home key must not dot when away is armed")
+	}
+	if KeyVisuals(run, 14).Dot != DotWhite {
+		t.Error("pass -1 dots for any passive")
+	}
+	if KeyVisuals(map[string]any{}, 14).Dot != DotNone {
+		t.Error("pass -1 must not dot without passive")
+	}
+}
+
+func TestUndoGoalKeys(t *testing.T) {
+	if v := Buttons[10].Press["home_score_change"]; v != -1 {
+		t.Errorf("key 10 must undo home goal, got %v", v)
+	}
+	if v := Buttons[11].Press["away_score_change"]; v != -1 {
+		t.Errorf("key 11 must undo away goal, got %v", v)
+	}
+}
+
 func TestBreakDotOnSkipKey(t *testing.T) {
 	if v := KeyVisuals(map[string]any{"break_active": true}, 17); v.Dot != DotWhite {
 		t.Errorf("break_active should light the skip key, got %v", v.Dot)

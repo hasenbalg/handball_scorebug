@@ -50,11 +50,11 @@ Keys 1–15 (all decks):
 │ Home +1│ Away +1│  ▶     │  ■     │ Home   │
 │  (red) │ (blue) │ Start  │  Stop  │ Timeout│
 ├────────┼────────┼────────┼────────┼────────┤
-│ 7m     │ 2m     │        │        │ Away   │
-│ susp.  │ susp.  │        │        │ Timeout│
+│ Side   │Whistle │Techni- │ Next   │ Home   │
+│ Change │ (2:8)  │ Timeout│ Period │  −1    │
 ├────────┼────────┼────────┼────────┼────────┤
-│ Yellow │  Red   │ 2min   │ 5min   │ Side   │
-│        │        │ susp.  │ susp.  │ Change │
+│ Away   │Passive │Passive │ Pass   │        │
+│  −1    │ Home   │ Away   │  −1    │        │
 └────────┴────────┴────────┴────────┴────────┘
 ```
 
@@ -74,11 +74,12 @@ Live state on the keys:
 
 `internal/layout/layout.go` is the single source of truth for key
 positions and Socket.IO payloads. The scorebug's action names are
-`home_score_change`, `away_score_change`, `start_timer`, `stop_timer`,
-`timeout_home`, `timeout_away`, `side_change`, `yellow_card`,
-`red_card`, `suspension` (+`minutes`), `undo_timeout_home`,
-`undo_timeout_away`, `skip_break`. When the scorebug protocol changes,
-update this file and the scorebug together.
+`home/away_score_change` (±1), `start_timer`, `stop_timer`,
+`timeout_home`, `timeout_away`, `side_change`, `referee_whistle`,
+`technical_timeout`, `next_period`, `passive_home`, `passive_away`,
+`passive_pass`, `undo_timeout_home`, `undo_timeout_away`,
+`skip_break`. When the scorebug protocol changes, update this file
+and the scorebug together.
 
 ## Tests
 

@@ -63,7 +63,9 @@ func main() {
 	} else {
 		log.Printf("status window: %s", windowURL)
 		if !*noWindow {
-			openWindow(windowURL)
+			if err := openWindow(windowURL); err != nil {
+				log.Printf("could not open the status window (%v) — open %s in a browser", err, windowURL)
+			}
 		}
 	}
 

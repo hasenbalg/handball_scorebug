@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 import redis
 from dataclasses import dataclass, asdict, field, fields
@@ -56,6 +57,191 @@ def mutate(fn):
             continue  # concurrent writer: reload and re-apply
     raise RuntimeError(
         f"scoreboard state: {MAX_CAS_RETRIES} concurrent-write retries exhausted")
+
+
+# ---------------------------------------------------------------------
+# Command interpreter: one client "update" payload -> state changes.
+# Lives here (not in app.py) so it is testable without a server, and so
+# every field is validated in one place: a malformed value is ignored,
+# never crashes the handler and never aborts the rest of the payload
+# (one bad key from a buggy client must not cost the operator the
+# other actions in the same message).
+# ---------------------------------------------------------------------
+
+MAX_SCORE = 999
+MAX_SCORE_CHANGE = 10
+MAX_NAME_LEN = 60
+MAX_PLAYER_LEN = 12
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+
+
+def _safe_int(value, default=None):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _text(value, limit):
+    return str(value)[:limit] if value is not None else None
+
+
+def apply_update(state, data):
+    """Apply one validated update payload to state (mutate() wraps this
+    in the Redis CAS transaction)."""
+
+    def player(v):
+        return _text(v, MAX_PLAYER_LEN)
+
+    # Team names
+    if "home_team" in data:
+        state.home_team = _text(data["home_team"], MAX_NAME_LEN)
+    if "away_team" in data:
+        state.away_team = _text(data["away_team"], MAX_NAME_LEN)
+
+    # Colors (hex only: control panel uses <input type=color>; anything
+    # else would break the streamdeck renderer downstream)
+    for side in ("home", "away"):
+        key = f"{side}_color"
+        if key in data and _COLOR_RE.match(str(data[key])):
+            setattr(state, f"{side}_color", str(data[key]))
+
+    # Scores
+    for side in ("home", "away"):
+        if f"{side}_score" in data:
+            v = _safe_int(data[f"{side}_score"])
+            if v is not None:
+                setattr(state, f"{side}_score", max(0, min(MAX_SCORE, v)))
+        # +/- are goals with optional scorer (#4); absolute set via
+        # "Save / Push" is a correction and deliberately not logged.
+        change = _safe_int(data.get(f"{side}_score_change"), 0) or 0
+        change = max(-MAX_SCORE_CHANGE, min(MAX_SCORE_CHANGE, change))
+        if change > 0:
+            scorer = data.get(f"{side}_scorer")
+            scorer = player(scorer) if scorer else None
+            for _ in range(change):
+                state.goal(side, scorer)
+        elif change < 0:
+            for _ in range(-change):
+                state.undo_goal(side)
+
+    # Timer
+    if "set_time" in data:
+        state.set_time(data["set_time"])
+    if data.get("start_timer"):
+        state.start_timer()
+    if data.get("stop_timer"):
+        state.stop_timer()
+    if data.get("referee_whistle"):
+        state.referee_whistle()
+    if "auto_stop_on_suspension" in data:
+        state.auto_stop_on_suspension = bool(data["auto_stop_on_suspension"])
+    if "match_config" in data:
+        cfg = data["match_config"]
+        cfg = cfg if isinstance(cfg, dict) else {}
+        state.set_match_configuration(
+            match_type=cfg.get("match_type"),
+            half_minutes=cfg.get("half_minutes"),
+            overtime_enabled=cfg.get("overtime_enabled"),
+        )
+        # config may shrink the period list; keep the index valid
+        state.set_period_index(state.period_index)
+
+    # Period
+    if data.get("next_period"):
+        state.next_period()
+    if "set_period_index" in data:
+        idx = _safe_int(data["set_period_index"])
+        if idx is not None:
+            state.set_period_index(idx)
+
+    # Suspensions
+    for side in ("home", "away"):
+        key = f"add_suspension_{side}"
+        if key in data:
+            susp = data[key]
+            p = susp.get("player", "??") if isinstance(susp, dict) else susp
+            p = str(p).strip() or "??"
+            getattr(state, f"add_suspension_{side}")(player(p))
+        key = f"delete_suspension_{side}"
+        if key in data:
+            idx = _safe_int(data[key])
+            if idx is not None:
+                getattr(state, f"delete_suspension_{side}")(idx)
+
+    # Cards
+    for side in ("home", "away"):
+        key = f"add_card_{side}"
+        if key in data:
+            card = data[key]
+            if isinstance(card, dict):
+                getattr(state, f"add_card_{side}")(player(card.get("player", "??")),
+                                                   card.get("card"))
+            else:
+                getattr(state, f"add_card_{side}")(player(str(card).strip() or "??"), None)
+        key = f"delete_card_{side}"
+        if key in data:
+            idx = _safe_int(data[key])
+            if idx is not None:
+                getattr(state, f"delete_card_{side}")(idx)
+
+    # Timeouts
+    if data.get("timeout_home"):
+        state.start_timeout_home()
+    if data.get("timeout_away"):
+        state.start_timeout_away()
+    if data.get("technical_timeout"):
+        state.start_technical_timeout()
+
+    # Reset / visibility
+    if data.get("reset"):
+        state.reset()
+    if "hide_scorebug" in data:
+        state.hide_scorebug = bool(data["hide_scorebug"])
+
+    # Match log maintenance (#5) and breaks (#7)
+    if data.get("log_delete_last"):
+        state.log_delete_last()
+    if data.get("skip_break"):
+        state.skip_break()
+
+    # Passive play (#3)
+    if data.get("passive_home"):
+        state.set_passive("home")
+    if data.get("passive_away"):
+        state.set_passive("away")
+    if data.get("passive_pass"):
+        state.passive_pass()
+    if data.get("passive_clear"):
+        state.set_passive(None)
+
+    # 7m shootout
+    if data.get("shootout_start"):
+        st = data["shootout_start"]
+        starting = st.get("starting_team", "home") if isinstance(st, dict) else "home"
+        state.start_shootout(starting)
+    if data.get("shootout_stop"):
+        state.stop_shootout()
+    if data.get("shootout_confirm"):
+        st = data["shootout_confirm"]
+        state.confirm_shootout_winner(st.get("team") if isinstance(st, dict) else None)
+    if data.get("shootout_unconfirm"):
+        state.unconfirm_shootout_winner()
+    if "shootout_home_goal" in data:
+        state.add_shootout_attempt(True, True)
+    if "shootout_home_miss" in data:
+        state.add_shootout_attempt(True, False)
+    if "shootout_away_goal" in data:
+        state.add_shootout_attempt(False, True)
+    if "shootout_away_miss" in data:
+        state.add_shootout_attempt(False, False)
+    if "shootout_undo_home" in data:
+        state.undo_shootout(True)
+    if "shootout_undo_away" in data:
+        state.undo_shootout(False)
+
+    if "side_change" in data:
+        state.side_change()
 
 # Period definitions are per-state (see ScoreboardState.period_definitions);
 # the match configuration (#10) decides halves length, overtime and the
@@ -446,9 +632,11 @@ class ScoreboardState:
     def set_time(self, timestr: str):
         try:
             m, s = timestr.split(":")
-            self.elapsed_seconds = int(m) * 60 + int(s)
+            seconds = int(m) * 60 + int(s)
         except Exception:
             return
+        cap = self.period_definitions()[self.period_index][1]
+        self.elapsed_seconds = max(0, min(cap, seconds))
         self.running = False
         self.start_time = None
 

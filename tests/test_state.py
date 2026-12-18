@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
 import state as state_mod  # noqa: E402
-from state import ScoreboardState  # noqa: E402
+from state import ScoreboardState, apply_update  # noqa: E402
 
 
 class SuspensionGameClockTest(unittest.TestCase):
@@ -832,6 +832,70 @@ class ShortNameTest(unittest.TestCase):
         self.assertEqual(d["home_display_name"], "FÜC")
         self.assertEqual(d["away_display_name"], "")
         self.assertEqual(d["home_team"], "Füchse Berlin")  # control keeps full name
+
+
+
+class ApplyUpdateTest(unittest.TestCase):
+    """Handler payload validation: bad values are ignored, never crash
+    the update and never abort the rest of the payload."""
+
+    def _apply(self, data, s=None):
+        s = s or ScoreboardState()
+        apply_update(s, data)
+        return s
+
+    def test_garbage_score_ignored_rest_of_payload_applied(self):
+        s = self._apply({"home_score": "abc", "away_score": 4})
+        self.assertEqual(s.home_score, 0)
+        self.assertEqual(s.away_score, 4)
+
+    def test_scores_clamped(self):
+        s = self._apply({"home_score": -5, "away_score": 10**9})
+        self.assertEqual(s.home_score, 0)
+        self.assertEqual(s.away_score, 999)
+
+    def test_score_change_clamped(self):
+        s = self._apply({"home_score_change": 10**9})
+        self.assertEqual(s.home_score, 10)
+        s = self._apply({"away_score": 20, "away_score_change": -50})
+        self.assertEqual(s.away_score, 10)
+
+    def test_colors_must_be_hex(self):
+        s = self._apply({"home_color": "not-a-color", "away_color": "#00ff00"})
+        self.assertEqual(s.home_color, ScoreboardState().home_color)
+        self.assertEqual(s.away_color, "#00ff00")
+
+    def test_text_fields_truncated(self):
+        s = self._apply({"home_team": "x" * 500, "home_score_change": 1,
+                         "home_scorer": "9" * 50})
+        self.assertEqual(len(s.home_team), 60)
+        self.assertEqual(s.home_goal_scorers, ["9" * 12])
+
+    def test_set_time_clamped_to_period_cap(self):
+        s = self._apply({"set_time": "99:99"})
+        self.assertEqual(s.elapsed_seconds, 30 * 60)  # 1st Half cap
+
+    def test_weird_types_never_raise(self):
+        junk = {
+            "home_score": None, "home_score_change": {}, "set_time": 5,
+            "set_period_index": "x", "home_team": {"a": 1}, "home_color": 12345,
+            "add_suspension_home": {"player": {"evil": 1}},
+            "delete_card_home": "no", "match_config": "junk",
+            "shootout_start": "x", "shootout_confirm": 5,
+            "auto_stop_on_suspension": "yes", "hide_scorebug": 0,
+        }
+        s = self._apply(junk)  # must not raise
+        self.assertIsInstance(s.home_team, str)
+
+    def test_normal_flow_still_works(self):
+        s = self._apply({"home_score_change": 2, "home_scorer": "7"})
+        self.assertEqual(s.home_score, 2)
+        self.assertEqual(s.home_goal_scorers, ["7", "7"])
+        self.assertEqual([e["type"] for e in s.match_log], ["goal", "goal"])
+        s = self._apply({"referee_whistle": True}, s)
+        self.assertTrue(s.running)
+        s = self._apply({"side_change": True}, s)
+        self.assertEqual(s.away_score, 2)
 
 
 class _FakePipe:

@@ -376,9 +376,16 @@ function logEntryLabel(e) {
     }
 }
 
+let _lastLogVersion = null;
+
 function renderMatchLog(state) {
     const el = document.getElementById("match_log");
     if (!el) return;
+    // #63: server omits the log while its version is unchanged -
+    // nothing to re-render (rebuilding 1000 rows per second is the cost).
+    if (state.match_log === undefined) return;
+    if (state.log_version === _lastLogVersion) return;
+    _lastLogVersion = state.log_version;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
     el.innerHTML = (state.match_log || []).map(e => {
         const sideClass = e.side || "neutral";

@@ -319,6 +319,10 @@ class ScoreboardState:
 
     # Match log / event timeline (#5) — chronological, persisted with state
     match_log: list = field(default_factory=list)
+    # Monotonic change counter (#63): broadcasts omit the (potentially
+    # 1000-entry) log while this is unchanged. Never reset to an old
+    # value, so a cleared log still counts as a change.
+    log_version: int = 0
 
     # Goals per player + last-scorer flash (#4)
     home_goal_scorers: list = field(default_factory=list)
@@ -375,6 +379,7 @@ class ScoreboardState:
         data.setdefault("home_cards", [])
         data.setdefault("away_cards", [])
         data.setdefault("match_log", [])
+        data.setdefault("log_version", 0)
         data.setdefault("break_end", None)
         data.setdefault("passive_team", None)
         data.setdefault("passive_passes", None)
@@ -459,11 +464,13 @@ class ScoreboardState:
         })
         if len(self.match_log) > self.MAX_LOG_ENTRIES:
             del self.match_log[0]
+        self.log_version += 1
 
     def log_delete_last(self):
         """Escape hatch for mis-clicked events."""
         if self.match_log:
             self.match_log.pop()
+            self.log_version += 1
 
     # ----- Score / scorers (#4) -----
 
@@ -884,6 +891,7 @@ class ScoreboardState:
         self.shootout_confirmed_winner = None
         self.hide_scorebug = False
         self.match_log = []
+        self.log_version += 1  # monotonic: clients must see the clear (#63)
         self.passive_team = None
         self.passive_passes = None
         self.break_end = None
@@ -1053,6 +1061,7 @@ class ScoreboardState:
             "shootout_confirmed_winner": self.shootout_confirmed_winner,
             "shootout_next_team": self.next_shootout_team(),
             "match_log": self.match_log,
+            "log_version": self.log_version,
             "break_active": self.break_end is not None,
             "break_remaining": max(0, int(self.break_end - time.time())) if self.break_end else 0,
             "passive_team": self.passive_team,

@@ -764,6 +764,8 @@ class ExportReportTest(unittest.TestCase):
         flask_stub.Response = lambda body, **k: body
         sys.modules["flask"] = flask_stub
         fso = _types.ModuleType("flask_socketio")
+        fso.emit = lambda *a, **k: None
+        fso.request = _types.SimpleNamespace(sid="test-sid")
 
         class _SO:
             def __init__(self, *a, **k): pass
@@ -992,6 +994,37 @@ class MutateCASTest(unittest.TestCase):
         finally:
             state_mod.r = old
         self.assertEqual(s.home_score, 7)
+
+
+
+class LogVersionTest(unittest.TestCase):
+    """#63: monotonic log change counter so broadcasts can omit the log."""
+
+    def test_bumps_on_every_log_mutation(self):
+        s = ScoreboardState()
+        v0 = s.log_version
+        s.log_event("goal", side="home")
+        self.assertEqual(s.log_version, v0 + 1)
+        s.log_delete_last()
+        self.assertEqual(s.log_version, v0 + 2)
+        s.log_delete_last()  # empty log: no bump, nothing changed
+        self.assertEqual(s.log_version, v0 + 2)
+
+    def test_reset_bumps_without_reusing_values(self):
+        s = ScoreboardState()
+        s.log_event("goal")
+        v_before = s.log_version
+        s.reset()
+        s.log_event("goal")
+        self.assertGreater(s.log_version, v_before)  # no version collision
+
+    def test_exposed_and_legacy_default(self):
+        s = ScoreboardState()
+        self.assertEqual(s.to_public_dict()["log_version"], s.log_version)
+        # old blob without the field loads with 0
+        old = json.dumps({"home_score": 2, "match_log": []})
+        s2 = ScoreboardState._from_raw(old)
+        self.assertEqual(s2.log_version, 0)
 
 
 class SideChangeDataSwapTest(unittest.TestCase):

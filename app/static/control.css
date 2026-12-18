@@ -375,4 +375,23 @@ td {
 /* Export links (#12) */
 .export-row { display: flex; gap: 8px; margin: 8px 0; }
 .export-row a { text-decoration: none; }
->>>>>>> gh/dev
+
+/* Stream Deck download tile (#69) — stacked for narrow laptop columns */
+.download-tile .save-button {
+    display: block;
+    margin: 6px 0;
+    text-align: center;
+    text-decoration: none;
+    color: #0f1116;
+}
+.download-hint {
+    margin: 6px 0 0;
+    font-size: 0.72rem;
+    opacity: 0.65;
+}
+.download-hint code {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.68rem;
+    overflow-wrap: anywhere;
+}

@@ -178,10 +178,13 @@ docker compose up -d
 ## Stream Deck controller
 
 The `streamdeck/` directory contains a native Go controller for Elgato
-Stream Deck (Original / V2 / MK.2 / XL): physical buttons drive the
-scoreboard, and the key LCDs paint live match state (team colors,
-time-out quota, clock dots). It replaced the separate
-`handball_streamdeck` Python project (#69).
+Stream Deck (Original / V2 / MK.2 and the Expanded 32-Key XL family):
+physical buttons drive the scoreboard, the key LCDs paint live match
+state, and a high-contrast status window shows the connected deck,
+connection state and match log. The controller finds the scorebug
+automatically — the server advertises itself on udp/41234 (published
+in the compose file; disable with `SCOREBUG_DISCOVERY=0`). It replaced
+the separate `handball_streamdeck` Python project (#69).
 
 Self-contained binaries (all dependencies linked in) are built by the
 `builder` container and served by the scorebug over the LAN:

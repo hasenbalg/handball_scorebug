@@ -46,6 +46,8 @@
                 <button onclick="changeScore('home', -1)">-</button>
                 <span id="home_score">{{ game_state.home_score }}</span>
                 <button onclick="changeScore('home', 1)">+</button>
+                <input id="home_scorer" class="scorer-input" placeholder="#" maxlength="3"
+                       title="Scorer number (optional)">
             </div>
 
             <div class="score-row">
@@ -53,6 +55,8 @@
                 <button onclick="changeScore('away', -1)">-</button>
                 <span id="away_score">{{ game_state.away_score }}</span>
                 <button onclick="changeScore('away', 1)">+</button>
+                <input id="away_scorer" class="scorer-input" placeholder="#" maxlength="3"
+                       title="Scorer number (optional)">
             </div>
 
             <table>
@@ -77,15 +81,38 @@
             </table>
         </div>
 
+        <div class="control-section">
+            <h2>Match configuration</h2>
+            <label>Match type:
+                <select id="cfg_match_type" onchange="sendUpdate({ match_config: { match_type: this.value } })">
+                    <option value="league">League</option>
+                    <option value="cup">Cup</option>
+                    <option value="friendly">Friendly</option>
+                </select>
+            </label>
+            <label>Half length:
+                <select id="cfg_half_minutes" onchange="sendUpdate({ match_config: { half_minutes: parseInt(this.value) } })">
+                    <option value="30">2 × 30 min (age 16+)</option>
+                    <option value="25">2 × 25 min (u16)</option>
+                    <option value="20">2 × 20 min (u12)</option>
+                </select>
+            </label>
+            <label>
+                <input id="cfg_overtime" type="checkbox"
+                       onchange="sendUpdate({ match_config: { overtime_enabled: this.checked } })">
+                Overtime enabled (knockout, 2:2)
+            </label>
+        </div>
+
         <!-- Period -->
         <div class="control-section">
             <h2>Period</h2>
             <div id="period_list" class="period-list">
-                <div class="period-item" data-index="0" onclick="selectPeriod(0)">1st Half</div>
-                <div class="period-item" data-index="1" onclick="selectPeriod(1)">2nd Half</div>
-                <div class="period-item" data-index="2" onclick="selectPeriod(2)">60 Min</div>
+                <!-- rendered by control.js from state.period_names (#10) -->
             </div>
             <button onclick="sendUpdate({next_period: true})">Next Period (P)</button>
+            <span id="break_status" class="timeout-status"></span>
+            <button id="btn_skip_break" onclick="sendUpdate({ skip_break: true })" style="display:none">End Break Now</button>
             <hr>
             <label>
                 <input type="checkbox" id="second_half_absolute" {{ "checked" if game_state.second_half_absolute }} onchange="sendUpdate({ second_half_absolute: this.checked })">
@@ -108,7 +135,14 @@
             <div class="timer-buttons">
                 <button onclick="sendUpdate({start_timer: true})">Start (Space)</button>
                 <button onclick="sendUpdate({stop_timer: true})">Pause (Space)</button>
+                <button onclick="sendUpdate({referee_whistle: true})">🎙 Whistle (W)</button>
             </div>
+            <label>
+                <input id="auto_stop_susp" type="checkbox"
+                       onchange="sendUpdate({ auto_stop_on_suspension: this.checked })">
+                Auto-stop clock on suspension (2:8a)
+            </label>
+            <p id="clock-hint"></p>
         </div>
 
         <!-- Suspensions -->
@@ -185,6 +219,12 @@
                 <button id="btn_undo_timeout_away" onclick="sendUpdate({ undo_timeout_away: true })">Undo</button>
                 <span id="away_timeout_status" class="timeout-status"></span>
             </div>
+
+            <!-- TECHNICAL TIMEOUT (#6) -->
+            <div class="timeout-row">
+                <button id="btn_technical_timeout" onclick="sendUpdate({ technical_timeout: true })">Technical Timeout</button>
+                <span id="technical_timeout_status" class="timeout-status"></span>
+            </div>
         </div>
 
         <div class="control-section">
@@ -201,17 +241,49 @@
 
         <div class="control-section">
             <h2>7m Shootout</h2>
-            <button onclick="sendUpdate({ shootout_start: true })">Start Shootout</button>
+            <label>Throws first:
+                <select id="shootout_start_team">
+                    <option value="home">Home</option>
+                    <option value="away">Away</option>
+                </select>
+            </label>
+            <button onclick="startShootout()">Start Shootout</button>
             <button onclick="sendUpdate({ shootout_stop: true })">End Shootout</button>
+            <div id="shootout_status"></div>
             <h3>Home</h3>
-            <button onclick="sendUpdate({ shootout_home_goal: true })">Goal</button>
-            <button onclick="sendUpdate({ shootout_home_miss: true })">Miss</button>
-            <button onclick="sendUpdate({ shootout_undo_home: true })">Undo</button>
+            <button onclick="sendUpdate({ shootout_home_goal: true })" class="so-input">Goal</button>
+            <button onclick="sendUpdate({ shootout_home_miss: true })" class="so-input">Miss</button>
+            <button onclick="sendUpdate({ shootout_undo_home: true })" class="so-input">Undo</button>
             <h3>Away</h3>
-            <button onclick="sendUpdate({ shootout_away_goal: true })">Goal</button>
-            <button onclick="sendUpdate({ shootout_away_miss: true })">Miss</button>
-            <button onclick="sendUpdate({ shootout_undo_away: true })">Undo</button>
+            <button onclick="sendUpdate({ shootout_away_goal: true })" class="so-input">Goal</button>
+            <button onclick="sendUpdate({ shootout_away_miss: true })" class="so-input">Miss</button>
+            <button onclick="sendUpdate({ shootout_undo_away: true })" class="so-input">Undo</button>
         </div>
+
+        <!-- PASSIVE PLAY (#3) -->
+        <div class="panel">
+            <h2>Passive Play (7:4)</h2>
+            <div class="passive-row">
+                <button id="btn_passive_home" onclick="sendUpdate({ passive_home: true })">⚠ Passive Home</button>
+                <button id="btn_passive_away" onclick="sendUpdate({ passive_away: true })">⚠ Passive Away</button>
+                <button id="btn_passive_pass" onclick="sendUpdate({ passive_pass: true })">Pass −1</button>
+                <button onclick="sendUpdate({ passive_clear: true })">Clear</button>
+            </div>
+            <span id="passive_status" class="timeout-status"></span>
+        </div>
+
+        <!-- MATCH LOG / EVENT TIMELINE (#5) -->
+        <div class="log-panel">
+            <h2>Match Log</h2>
+            <div id="match_log"></div>
+            <button onclick="sendUpdate({ log_delete_last: true })">Delete last entry</button>
+        </div>
+    </div>
+
+    <!-- Match report export (#12) -->
+    <div class="export-row">
+        <a class="save-button" href="/export/report.csv" download>Export CSV</a>
+        <a class="save-button" href="/export/report.json" download>Export JSON</a>
     </div>
 
     <script src="{{ url_for('static', filename='control.js') }}"></script>

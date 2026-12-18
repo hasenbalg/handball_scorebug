@@ -105,14 +105,25 @@ function checkGoalAnimation(state) {
 // -----------------------------
 const setText = (id, value) => (document.getElementById(id).textContent = value);
 
-function renderBadges(container, suspensions, cards) {
+function renderBadges(container, suspensions, cards, disqualified) {
     container.innerHTML = "";
 
     suspensions?.forEach(s => {
         const div = document.createElement("div");
-        div.className = "penalty-badge";
-        div.textContent = `#${s.player} ${formatTime(s.remaining)}`;
+        const dq = (disqualified || []).includes(s.player);
+        div.className = "penalty-badge" + (dq ? " disqualified" : "");
+        div.textContent = `#${s.player} ${formatTime(s.remaining)}${dq ? " DQ" : ""}`;
         container.appendChild(div);
+    });
+
+    // Disqualified players whose suspension already expired: keep visible
+    (disqualified || []).forEach(p => {
+        if (!suspensions?.some(s => s.player === p)) {
+            const div = document.createElement("div");
+            div.className = "penalty-badge disqualified";
+            div.textContent = `#${p} DQ`;
+            container.appendChild(div);
+        }
     });
 
     cards?.forEach(c => {
@@ -126,6 +137,16 @@ function renderBadges(container, suspensions, cards) {
 function renderTimeout(el, active, remaining) {
     if (active) {
         el.textContent = `TIMEOUT ${formatTime(remaining)}`;
+        el.style.display = "block";
+    } else {
+        el.style.display = "none";
+    }
+}
+
+function renderTechnicalTimeout(el, active, remaining) {
+    if (!el) return;
+    if (active) {
+        el.textContent = `TECHNICAL TIMEOUT ${formatTime(remaining)}`;
         el.style.display = "block";
     } else {
         el.style.display = "none";
@@ -160,8 +181,16 @@ socket.on("state_update", (state) => {
         .classList.toggle("hidden", state.hide_scorebug);
 
     // Basic fields
-    setText("home_team", state.home_team);
-    setText("away_team", state.away_team);
+    const hName = state.home_display_name || "";
+    setText("home_team", hName && state.home_players_on_court < 7 ? `${hName} ·${state.home_players_on_court}` : hName);
+    const aName = state.away_display_name || "";
+    setText("away_team", aName && state.away_players_on_court < 7 ? `${aName} ·${state.away_players_on_court}` : aName);
+
+    // #34: an empty display name hides the label entirely
+    document.getElementById("home_team").style.visibility =
+        hName ? "visible" : "hidden";
+    document.getElementById("away_team").style.visibility =
+        aName ? "visible" : "hidden";
     setText("home_score", state.home_score);
     setText("away_score", state.away_score);
     setText("period", state.period_name);
@@ -188,12 +217,14 @@ socket.on("state_update", (state) => {
     renderBadges(
         document.getElementById("home_badges"),
         state.home_suspensions,
-        state.home_cards
+        state.home_cards,
+        state.home_disqualified
     );
     renderBadges(
         document.getElementById("away_badges"),
         state.away_suspensions,
-        state.away_cards
+        state.away_cards,
+        state.away_disqualified
     );
 
     // Timeouts
@@ -207,8 +238,38 @@ socket.on("state_update", (state) => {
         state.away_timeout_active,
         state.away_timeout_remaining
     );
+    renderTechnicalTimeout(
+        document.getElementById("technical_timeout"),
+        state.technical_timeout_active,
+        state.technical_timeout_remaining
+    );
 
-    // Team time-out dots (#48): one filled red dot per taken TO, 3 allowed
+    // Last-scorer flash (#4): show for ~6s after the goal
+    const now = Date.now() / 1000;
+    for (const side of ["home", "away"]) {
+        const el = document.getElementById("scorer_" + side);
+        if (!el) continue;
+        const ls = state.last_scorer;
+        if (ls && ls.side === side && ls.player && now - ls.at < 6) {
+            el.textContent = `GOAL #${ls.player}`;
+            el.style.display = "block";
+        } else {
+            el.style.display = "none";
+        }
+    }
+
+    // Break timer (#7)
+    const brk = document.getElementById("break_indicator");
+    if (brk) {
+        if (state.break_active) {
+            brk.textContent = `BREAK ${formatTime(state.break_remaining)}`;
+            brk.style.display = "block";
+        } else {
+            brk.style.display = "none";
+        }
+    }
+
+    // Team time-out dots (#1): one filled red dot per taken TO, 3 allowed
     for (const side of ["home", "away"]) {
         const el = document.getElementById(side + "_to_dots");
         if (!el) continue;
@@ -222,6 +283,22 @@ socket.on("state_update", (state) => {
         el.innerHTML = html;
     }
 
+    // Passive play indicator (#3)
+    for (const side of ["home", "away"]) {
+        const el = document.getElementById("passive_" + side);
+        if (!el) continue;
+        if (state.passive_team === side) {
+            el.textContent = state.passive_expired
+                ? "PASSIVE!"
+                : `PASSIVE ${state.passive_passes}`;
+            el.classList.toggle("expired", !!state.passive_expired);
+            el.style.display = "block";
+        } else {
+            el.style.display = "none";
+        }
+    }
+
+
     // Shootout
     const homeLane = document.getElementById("shootout_home");
     const awayLane = document.getElementById("shootout_away");
@@ -231,6 +308,18 @@ socket.on("state_update", (state) => {
         awayLane.style.display = "flex";
         renderShootout(homeLane, state.home_shootout);
         renderShootout(awayLane, state.away_shootout);
+
+        // Confirmed winner: banner in the winning team's lane, dots stay
+        const winner = state.shootout_confirmed_winner;
+        if (winner) {
+            const goals = arr => (arr || []).reduce((a, b) => a + (b ? 1 : 0), 0);
+            const banner = document.createElement("div");
+            banner.className = "shootout-winner";
+            const name = winner === "home" ? state.home_team : state.away_team;
+            banner.textContent =
+                `${name.toUpperCase()} WINS ${goals(state.home_shootout)}–${goals(state.away_shootout)} AFTER 7m`;
+            (winner === "home" ? homeLane : awayLane).appendChild(banner);
+        }
     } else {
         homeLane.style.display = "none";
         awayLane.style.display = "none";

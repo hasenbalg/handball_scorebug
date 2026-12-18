@@ -16,9 +16,11 @@
         <!-- HOME TEAM BLOCK -->
         <div class="team-block home">
             <div class="team-info">
-                <div class="team-name" id="home_team">{{ game_state.home_team }}</div>
+                <div class="team-name" id="home_team">{{ game_state.home_display_name }}</div>
                 <div class="cards home-cards penalties home-penalties" id="home_badges"></div>
                 <div class="timeout-indicator" id="home_timeout"></div>
+                <div class="passive-indicator" id="passive_home"></div>
+                <div class="scorer-flash" id="scorer_home"></div>
 
                 <!-- HOME SHOOTOUT -->
                 <div class="shootout-lane" id="shootout_home"></div>
@@ -34,16 +36,20 @@
             <div class="center-block">
                 <div class="period" id="period">{{ game_state.period_name }}</div>
                 <div class="time" id="time">{{ game_state.time }}</div>
+                <div class="tech-timeout" id="technical_timeout"></div>
+                <div class="break-indicator" id="break_indicator"></div>
             </div>
         </div>
 
         <!-- AWAY TEAM BLOCK -->
         <div class="team-block away">
             <div class="team-info">
-                <div class="team-name" id="away_team">{{ game_state.away_team }}</div>
+                <div class="team-name" id="away_team">{{ game_state.away_display_name }}</div>
 
                 <div class="penalties away-penalties" id="away_badges"></div>
                 <div class="timeout-indicator" id="away_timeout"></div>
+                <div class="passive-indicator" id="passive_away"></div>
+                <div class="scorer-flash" id="scorer_away"></div>
 
                 <!-- AWAY SHOOTOUT -->
                 <div class="shootout-lane" id="shootout_away"></div>

@@ -17,11 +17,11 @@ class TimeoutQuotaTest(unittest.TestCase):
 
     def test_timeouts_record_period_slot(self):
         self.s.start_timeout_home()                      # 1st Half
-        self.s.next_period()
-        self.s.start_timeout_home()                      # 2nd Half
-        self.s.start_timeout_home()                      # 2nd Half again
-        self.assertEqual(self.s.home_timeouts_taken, ["half1", "half2", "half2"])
-        q = self.s.to_public_dict()["home_timeouts"]
+        self.s.next_period()                             # ends swap: same team
+        self.s.start_timeout_away()                      # 2nd Half, away slot
+        self.s.start_timeout_away()                      # 2nd Half again
+        self.assertEqual(self.s.away_timeouts_taken, ["half1", "half2", "half2"])
+        q = self.s.to_public_dict()["away_timeouts"]
         self.assertEqual((q["total"], q["half1"], q["half2"]), (3, 1, 2))
         self.assertFalse(q["over_total"])
         self.assertFalse(q["over_half"])
@@ -62,12 +62,12 @@ class TimeoutQuotaTest(unittest.TestCase):
 
     def test_undo_pops_last_slot_and_cancels_timer(self):
         self.s.start_timeout_home()          # half1
-        self.s.next_period()
-        self.s.start_timeout_home()          # half2
-        self.s.undo_timeout_home()
-        self.assertEqual(self.s.home_timeouts_taken, ["half1"])
-        self.assertIsNone(self.s.home_timeout_end)
-        q = self.s.to_public_dict()["home_timeouts"]
+        self.s.next_period()                 # ends swap: team now away
+        self.s.start_timeout_away()          # half2
+        self.s.undo_timeout_away()
+        self.assertEqual(self.s.away_timeouts_taken, ["half1"])
+        self.assertIsNone(self.s.away_timeout_end)
+        q = self.s.to_public_dict()["away_timeouts"]
         self.assertEqual((q["total"], q["half1"], q["half2"]), (1, 1, 0))
 
     def test_undo_without_timeouts_is_noop(self):

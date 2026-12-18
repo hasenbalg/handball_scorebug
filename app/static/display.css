@@ -103,6 +103,7 @@
 /* Penalties */
 .penalties {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 6px;
 }
@@ -116,6 +117,8 @@
     display: inline-block;
     border: 1px solid white;
     color: #000;
+    white-space: nowrap;   /* #35: badge text never breaks across lines */
+    flex: 0 0 auto;
 }
 
 .card-badge.yellow {
@@ -200,6 +203,7 @@
     box-shadow: 0 0 6px #ff3333;
 }
 
+<<<<<<< HEAD
 /* Team time-out dots (#48): centered below the team box, outside it */
 .to-dots {
     position: absolute;
@@ -209,6 +213,59 @@
     margin-top: 6px;
     display: flex;
     gap: 5px;
+=======
+/* Confirmed 7m winner banner (#15) */
+.shootout-winner {
+    display: flex;
+    align-items: center;
+    padding: 0.1em 0.5em;
+    background: #ffd23f;
+    color: #1a1a1a;
+    font-family: 'Bungee Shade', 'Special Elite', monospace;
+    font-size: 0.65em;
+    letter-spacing: 0.05em;
+    border: 2px solid #1a1a1a;
+    white-space: nowrap;
+}
+
+/* Disqualified player badge (#14, IHF 16:5/16:6d) */
+.penalty-badge.disqualified {
+    background: #ff3333;
+    color: #fff;
+    border-color: #7a0000;
+}
+
+/* Technical timeout indicator, center block (#6) */
+.tech-timeout {
+    display: none;
+    margin-top: 4px;
+    padding: 2px 8px;
+    background: #ff8c00;
+    color: #1a1a1a;
+    font-size: 0.55em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    border: 2px solid #1a1a1a;
+    text-align: center;
+    white-space: nowrap;
+}
+
+/* Last-scorer flash (#4) */
+.scorer-flash {
+    display: none;
+    margin-top: 4px;
+    color: #7fdc7f;
+    font-size: 0.5em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+}
+/* Team time-out dots (#1) */
+.to-dots {
+    display: flex;
+    gap: 5px;
+    margin-top: 4px;
+>>>>>>> gh/dev
 }
 .to-dots .dot {
     width: 10px;
@@ -218,3 +275,36 @@
 }
 .to-dots .dot.filled { background: #e11; border-color: #e11; }
 .to-dots .dot.over { background: #ff8c00; border-color: #ff8c00; }
+<<<<<<< HEAD
+=======
+
+/* Passive play indicator (#3) */
+.passive-indicator {
+    display: none;
+    margin-top: 4px;
+    padding: 2px 8px;
+    background: #ffd400;
+    color: #1a1a1a;
+    font-size: 0.5em;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    border: 2px solid #1a1a1a;
+    white-space: nowrap;
+}
+.passive-indicator.expired { background: #e11; color: #fff; }
+
+/* Break timer (#7) */
+.break-indicator {
+    display: none;
+    margin-top: 4px;
+    padding: 2px 8px;
+    background: #4a4a4a;
+    color: #fff;
+    font-size: 0.5em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    border: 2px solid #1a1a1a;
+    text-align: center;
+    white-space: nowrap;
+}
+>>>>>>> gh/dev

@@ -7,6 +7,7 @@ package discover
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"sort"
 	"time"
@@ -48,8 +49,9 @@ func ParseAnnouncement(data []byte) (int, bool) {
 func Find(timeout time.Duration) []Server {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: Port})
 	if err != nil {
-		// Another process on this machine owns the port; we can still
-		// hear nothing — report none rather than failing the run.
+		// Another process on this machine owns the port; we can hear
+		// nothing. Log it — silent discovery failure is worse.
+		log.Printf("discovery: cannot bind udp/%d (%v); is another controller running?", Port, err)
 		return nil
 	}
 	defer conn.Close()
@@ -58,21 +60,35 @@ func Find(timeout time.Duration) []Server {
 	probe := []byte("PROBE")
 	bcast := &net.UDPAddr{IP: net.IPv4bcast, Port: Port}
 	deadline := time.Now().Add(timeout)
-	_ = conn.SetReadDeadline(deadline)
+
+	sendProbe := func() {
+		_ = conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+		_, _ = conn.WriteToUDP(probe, bcast)
+	}
+	sendProbe()
 
 	found := map[string]Server{}
+	buf := make([]byte, 1024)
 	for {
-		// Probe each round so a freshly started client does not have to
-		// wait for the server's next periodic announcement.
-		if time.Until(deadline) > 0 {
-			_ = conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-			_, _ = conn.WriteToUDP(probe, bcast)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
 		}
-		buf := make([]byte, 1024)
+		if remaining > time.Second {
+			remaining = time.Second
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(remaining))
 		n, from, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				break
+				// re-probe each second: the server's periodic
+				// broadcast cannot cross the Docker bridge onto the
+				// physical LAN, so the probe/answer path is what
+				// makes discovery work across real networks
+				if time.Until(deadline) > 0 {
+					sendProbe()
+				}
+				continue
 			}
 			break
 		}

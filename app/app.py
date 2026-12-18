@@ -1,10 +1,12 @@
 from flask import Flask, render_template, Response, request
 from flask_socketio import SocketIO, emit
+import discovery
 from state import ScoreboardState, mutate, apply_update
 
 import csv
 import io
 import logging
+import os
 import re
 import time
 from collections import Counter
@@ -14,6 +16,11 @@ log = logging.getLogger("timer")
 
 app = Flask(__name__)
 socketio = SocketIO(app, cors_allowed_origins="*")
+
+# LAN discovery for the Stream Deck controller (see discovery.py);
+# set SCOREBUG_DISCOVERY=0 to switch it off.
+if os.environ.get("SCOREBUG_DISCOVERY", "1") != "0":
+    discovery.start_discovery()
 
 
 _last_broadcast_log_version = None

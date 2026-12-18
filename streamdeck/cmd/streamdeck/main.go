@@ -1,6 +1,8 @@
 // Command streamdeck is the Elgato Stream Deck controller for
 // handball_scorebug: physical buttons drive the scoreboard and the
-// keys paint live state (team colors, clock dots, time-out quota).
+// keys paint live match state. It finds the scorebug automatically
+// via LAN discovery (unless --host is given) and opens a status
+// window showing the connected deck, connection state and match log.
 //
 // Build: see streamdeck/build.sh (static binaries per OS).
 package main
@@ -16,10 +18,15 @@ import (
 	"time"
 
 	"github.com/hasenbalg/handball_scorebug/streamdeck/internal/deck"
+	"github.com/hasenbalg/handball_scorebug/streamdeck/internal/discover"
 	"github.com/hasenbalg/handball_scorebug/streamdeck/internal/layout"
 	"github.com/hasenbalg/handball_scorebug/streamdeck/internal/sio"
+	"github.com/hasenbalg/handball_scorebug/streamdeck/internal/status"
 	"github.com/karalabe/hid"
 )
+
+// version is stamped by build.sh via -ldflags -X.
+var version = "dev"
 
 type hidTransport struct {
 	dev hid.Device
@@ -40,12 +47,27 @@ func (h *hidTransport) WriteFeature(b []byte) error {
 func (h *hidTransport) Close() error { return h.dev.Close() }
 
 func main() {
-	host := flag.String("host", "localhost", "scorebug host")
-	port := flag.String("port", "80", "scorebug port")
+	host := flag.String("host", "", "scorebug host (empty = auto-discover on the LAN)")
+	port := flag.String("port", "80", "scorebug port (only with --host)")
+	disco := flag.Int("discover", 4, "seconds to listen for scorebug announcements")
+	noWindow := flag.Bool("no-window", false, "do not open the status window")
 	flag.Parse()
-	base := fmt.Sprintf("http://%s:%s", *host, *port)
-
 	log.SetFlags(log.Ltime)
+	log.Printf("streamdeck %s", version)
+
+	// --- status window (before HID so failures are visible too) ---
+	store := status.New(version)
+	windowURL, err := store.Start()
+	if err != nil {
+		log.Printf("status window: %v", err)
+	} else {
+		log.Printf("status window: %s", windowURL)
+		if !*noWindow {
+			openWindow(windowURL)
+		}
+	}
+
+	// --- Stream Deck ---
 	if !hid.Supported() {
 		log.Fatal("no HID support on this platform")
 	}
@@ -77,9 +99,10 @@ func main() {
 		log.Printf("deck reset: %v", err)
 	}
 	deck.SetBrightness(t, model, 80)
+	bound := layout.BoundKeys(model.Keys)
+	store.SetDeck(model.Name, model.Keys, bound)
 	log.Printf("connected to %s (%d keys)", model.Name, model.Keys)
 
-	bound := layout.BoundKeys(model.Keys)
 	shown := map[int]layout.Visual{}
 	stateCh := make(chan map[string]any, 1)
 	emitCh := make(chan map[string]any, 16)
@@ -129,9 +152,29 @@ func main() {
 		}
 	}()
 
-	// socket loop with retry
+	// resolveServer returns the scorebug base URL: the explicit --host
+	// wins, otherwise LAN discovery (re-run on every reconnect).
+	explicit := *host != ""
+	resolveServer := func() (string, bool) {
+		if explicit {
+			return fmt.Sprintf("http://%s:%s", *host, *port), false
+		}
+		servers := discover.Find(time.Duration(*disco) * time.Second)
+		for _, s := range servers {
+			log.Printf("discovered scorebug at %s", s.URL())
+		}
+		if len(servers) > 0 {
+			return servers[0].URL(), true
+		}
+		log.Print("no scorebug discovered; falling back to localhost")
+		return "http://localhost:80", false
+	}
+
+	// socket loop with retry + re-discovery
 	go func() {
 		for {
+			base, discovered := resolveServer()
+			store.SetServer(base, discovered)
 			onEvent := func(name string, data json.RawMessage) {
 				if name != "state_update" {
 					return
@@ -140,6 +183,7 @@ func main() {
 				if err := json.Unmarshal(data, &st); err != nil {
 					return
 				}
+				store.UpdateState(st)
 				select {
 				case stateCh <- st:
 				default:
@@ -148,10 +192,12 @@ func main() {
 			client, err := sio.Dial(base, onEvent)
 			if err != nil {
 				log.Printf("connect to %s failed: %v (retry in 3s)", base, err)
+				store.SetConnected(false)
 				time.Sleep(3 * time.Second)
 				continue
 			}
 			log.Printf("connected to scorebug at %s", base)
+			store.SetConnected(true)
 			refresh(map[string]any{})
 		live:
 			for {
@@ -168,6 +214,7 @@ func main() {
 				}
 			}
 			client.Close()
+			store.SetConnected(false)
 			log.Print("scorebug connection lost; reconnecting in 3s")
 			time.Sleep(3 * time.Second)
 		}

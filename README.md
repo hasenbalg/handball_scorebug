@@ -139,8 +139,41 @@ network.** If you must operate across sites, tunnel through a VPN
 (oauth2-proxy, authentik, Caddy `basic_auth`) in front of *all* routes
 including `/export/*` and the Socket.IO endpoint.
 
-Hardening items tracked in the issue queue: #60 (this documentation),
-#62 (Redis compose hardening).
+Hardening items tracked in the issue queue: #60 (this documentation).
+
+### Redis durability & backups
+
+The entire live match lives in one Redis key. The compose stack runs
+Redis with `maxmemory 64mb` + `noeviction` (under pressure it refuses
+writes instead of silently evicting the scoreboard) and AOF
+`appendfsync everysec`, so a crash loses at most one second of
+scoring. Redis is only reachable on the compose network — never add a
+`ports:` mapping for 6379.
+
+For match archives, take a point-in-time snapshot after each period
+or at full time:
+
+```bash
+tools/redis_backup.sh            # -> backups/scorebug-<timestamp>.rdb
+```
+
+The script keeps the 20 newest snapshots.
+
+**Restore** (tested): with `appendonly yes` Redis loads the AOF and
+**ignores `dump.rdb`**, so the snapshot must be loaded through a
+one-off instance without AOF, which then rewrites the AOF from memory:
+
+```bash
+docker compose stop scorebug redis
+rm -rf redis_data/appendonlydir
+cp backups/scorebug-<timestamp>.rdb redis_data/dump.rdb
+docker run --rm -v "$PWD/redis_data:/data" -p 127.0.0.1:6399:6379 \
+    redis:7-alpine redis-server --appendonly no &
+sleep 2
+redis-cli -p 6399 config set appendonly yes   # rewrites AOF from loaded data
+redis-cli -p 6399 shutdown nosave
+docker compose up -d
+```
 
 ## Tests
 

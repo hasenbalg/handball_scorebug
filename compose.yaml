@@ -7,13 +7,31 @@ services:
       - FLASK_ENV=production
       - REDIS_URL=redis://redis:6379/0
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
     expose:
       - "5000"
 
   redis:
     image: redis:7-alpine
     container_name: redis_server
+    # #62: the whole live match lives in this one blob.
+    # - noeviction: under memory pressure Redis must refuse writes rather
+    #   than silently evicting the scoreboard key
+    # - appendonly/everysec: a crash loses at most one second of scoring
+    # - port stays on the compose network only (no host mapping): the
+    #   passwordless instance must never be reachable from the LAN
+    command: >-
+      redis-server
+      --maxmemory 64mb
+      --maxmemory-policy noeviction
+      --appendonly yes
+      --appendfsync everysec
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     volumes:
       - ./redis_data:/data
     restart: always

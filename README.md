@@ -112,6 +112,36 @@ python app/app.py
 | `http://localhost:5000/cube` | 3-D cube variant |
 | `http://localhost:5000/export/report.csv` / `.json` | match report export |
 
+## Security model — trusted network only
+
+There is **no authentication or authorization anywhere** in this app, by
+design: it assumes a small, trusted arena LAN (scorebench, graphics PC,
+referee's table). Be aware of exactly what that means:
+
+- **Anyone who can reach the HTTP port can drive the match** — the
+  Socket.IO `update` endpoint lets any client change scores, call
+  time-outs, hand out suspensions or reset the game. There is no
+  operator login and no shared secret.
+- **`/export/report.csv|json` is unauthenticated** — match data is
+  readable by anyone on the network.
+- **CORS is open** (`cors_allowed_origins="*"`) so companion tools
+  (e.g. the Stream Deck controller) can connect from any origin.
+- **Redis holds the whole match state unencrypted** and by default
+  listens without a password — keep it bound to localhost/the compose
+  network, never expose 6379.
+- The compose stack fronts the app with **Caddy (`:80` → scorebug:5000)**;
+  it adds no access control, and plain HTTP means everything on the
+  path can read and inject match traffic.
+
+**Do not expose any of these ports to the internet or an untrusted
+network.** If you must operate across sites, tunnel through a VPN
+(WireGuard/Tailscale) or put an authenticating reverse proxy
+(oauth2-proxy, authentik, Caddy `basic_auth`) in front of *all* routes
+including `/export/*` and the Socket.IO endpoint.
+
+Hardening items tracked in the issue queue: #60 (this documentation),
+#62 (Redis compose hardening).
+
 ## Tests
 
 ```bash

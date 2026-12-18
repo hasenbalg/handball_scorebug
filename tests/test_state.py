@@ -888,6 +888,7 @@ class SideChangeDataSwapTest(unittest.TestCase):
         self.assertEqual(s.home_suspension_counts["7"], 3)
         self.assertIn("7", s.home_disqualified)
 
+
     def test_double_side_change_is_identity(self):
         from dataclasses import asdict
         s = ScoreboardState()
@@ -899,3 +900,33 @@ class SideChangeDataSwapTest(unittest.TestCase):
         s.side_change()
         self.assertEqual(asdict(s), before)
 
+class ClockDriftTest(unittest.TestCase):
+    """The broadcast clock must not lose time to timer-loop overhead."""
+
+    def test_subsecond_remainder_carries_to_next_tick(self):
+        s = ScoreboardState(running=True)
+        t0 = time.time()
+        s.start_time = t0 - 1.02
+        s.update_time()
+        self.assertEqual(s.elapsed_seconds, 1)
+        # start_time must move by exactly one second, keeping the 0.02 s
+        # remainder — NOT snap to now (which discarded it every tick).
+        self.assertAlmostEqual(s.start_time, t0 - 0.02, delta=0.05)
+
+    def test_catchup_after_thread_stall(self):
+        s = ScoreboardState(running=True)
+        s.start_time = time.time() - 5.7
+        s.update_time()
+        self.assertEqual(s.elapsed_seconds, 5)
+        self.assertLess(s.start_time, time.time() - 0.5)  # ~0.7 s kept
+
+    def test_no_drift_with_slow_ticks(self):
+        # 600 ticks that each took 1.03 s of real time (30 ms loop
+        # overhead). Old code lost ~18 s here; correct code keeps the
+        # remainder and reaches the full 618 s.
+        s = ScoreboardState(running=True)
+        s.start_time = time.time()
+        for _ in range(600):
+            s.start_time -= 1.03  # emulate real time passing since last tick
+            s.update_time()
+        self.assertGreaterEqual(s.elapsed_seconds, 617)

@@ -3,6 +3,8 @@
 // scorebug state dict. No hardware, no rendering — fully testable.
 package layout
 
+import "time"
+
 // DotKind is the status dot painted on a key.
 type DotKind int
 
@@ -14,17 +16,31 @@ const (
 
 // Button describes one physical key.
 //
-//	Color: "home"/"away" pulls the border color from state
-//	Quota: "home"/"away" renders the live time-out quota in the label
-//	Dot:   predicate over the scorebug state -> status dot
-//	XL:    only bound on decks with more than 15 keys
+//	Color:   "home"/"away" pulls the border color from state
+//	Quota:   "home"/"away" renders the live time-out quota in the label
+//	Dot:     predicate over the scorebug state -> status dot
+//	XL:      only bound on decks with more than 15 keys
+//	Dynamic: builds the press payload from the latest state (toggles)
+//	Confirm: requires a second press within this window before the
+//	         payload is emitted (destructive actions)
 type Button struct {
-	Label string
-	Press map[string]any
-	Color string
-	Quota string
-	Dot   func(state map[string]any) DotKind
-	XL    bool
+	Label   string
+	Press   map[string]any
+	Color   string
+	Quota   string
+	Dot     func(state map[string]any) DotKind
+	XL      bool
+	Dynamic func(state map[string]any) map[string]any
+	Confirm time.Duration
+}
+
+// PressFor returns the payload to emit, resolving toggles against the
+// latest known state.
+func (b Button) PressFor(state map[string]any) map[string]any {
+	if b.Dynamic != nil {
+		return b.Dynamic(state)
+	}
+	return b.Press
 }
 
 // Buttons is the deck layout. Keys 0-6 keep their historical
@@ -56,6 +72,27 @@ var Buttons = []Button{
 	{Label: "Away TO\nundo", Press: map[string]any{"undo_timeout_away": true}, Color: "away", XL: true},
 	{Label: "Skip\nBreak", Press: map[string]any{"skip_break": true},
 		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["break_active"])) }, XL: true},
+	{Label: "Passive\nclear", Press: map[string]any{"passive_clear": true},
+		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] != nil) }, XL: true},
+	{Label: "Log\nundo", Press: map[string]any{"log_delete_last": true}, XL: true},
+	{Label: "Hide\nShow", XL: true,
+		Dynamic: func(s map[string]any) map[string]any {
+			return map[string]any{"hide_scorebug": !truthy(s["hide_scorebug"])}
+		},
+		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["hide_scorebug"])) }},
+	// --- 7m shootout block (only useful when a match goes to 7m)
+	{Label: "7m\nStart", Press: map[string]any{"shootout_start": true}, XL: true,
+		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["shootout_active"])) }},
+	{Label: "7m Home\nscore", Press: map[string]any{"shootout_home_goal": true}, Color: "home", XL: true},
+	{Label: "7m Home\nmiss", Press: map[string]any{"shootout_home_miss": true}, Color: "home", XL: true},
+	{Label: "7m Away\nscore", Press: map[string]any{"shootout_away_goal": true}, Color: "away", XL: true},
+	{Label: "7m Away\nmiss", Press: map[string]any{"shootout_away_miss": true}, Color: "away", XL: true},
+	{Label: "7m Home\nundo", Press: map[string]any{"shootout_undo_home": true}, Color: "home", XL: true},
+	{Label: "7m Away\nundo", Press: map[string]any{"shootout_undo_away": true}, Color: "away", XL: true},
+	{Label: "7m\nStop", Press: map[string]any{"shootout_stop": true}, XL: true,
+		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["shootout_active"])) }},
+	// destructive: needs two presses within 2 s
+	{Label: "Reset\n(2x)", Press: map[string]any{"reset": true}, XL: true, Confirm: 2 * time.Second},
 }
 
 func dotBool(b bool) DotKind {

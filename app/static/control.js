@@ -146,7 +146,10 @@ socket.on("state_update", (state) => {
             : '';
     }
 
-    // Team time-out quota (#48/#1): 3 per match, 2 per half, none in OT
+    // Team time-out quota (#48/#1): 3 per match, 2 per half, none in OT;
+    // #81: the server enforces it, so grey out the button when exhausted.
+    const toReason = { total: "no time-outs left", half: "2 per half max",
+                       overtime: "no TO in OT", late: "one per team from 55'" };
     for (const side of ["home", "away"]) {
         const el = document.getElementById(side + "_timeout_status");
         if (!el || !state[side + "_timeouts"]) continue;
@@ -158,6 +161,11 @@ socket.on("state_update", (state) => {
             if (q.over_total) text += " ⚠ over quota";
             else if (q.over_half) text += " ⚠ 2 per half max";
             if (q.ot_used) text += " ⚠ no TO in OT";
+        }
+        const btn = document.getElementById("btn_timeout_" + side);
+        if (btn && typeof q.available === "boolean") {
+            btn.disabled = !q.available;
+            if (!q.available) text += ` | ${toReason[q.reason] || "unavailable"}`;
         }
         el.textContent = text.trim();
     }

@@ -97,18 +97,41 @@ Live state on the keys:
 ## Layout contract
 
 `internal/layout/layout.go` is the single source of truth for key
-positions and Socket.IO payloads. The scorebug's action names are
-`home/away_score_change` (±1), `start_timer`, `stop_timer`,
-`timeout_home`, `timeout_away`, `side_change`, `referee_whistle`,
-`technical_timeout`, `next_period`, `passive_home`, `passive_away`,
-`passive_pass`, `undo_timeout_home`, `undo_timeout_away`,
-`skip_break`, plus the XL-only block: `passive_clear`,
-`log_delete_last`, `hide_scorebug` (toggle), the 7m shootout set
-(`shootout_start`, `shootout_home/away_goal`, `shootout_home/away_miss`,
-`shootout_undo_home/away`, `shootout_stop`) and `reset` — which the
-deck only emits on a double press within 2 s (first press paints
-"Press Again?"). Bound keys: 15 on a 15-key deck, 30 on XL. When the
-scorebug protocol changes, update this file and the scorebug together.
+positions and Socket.IO payloads. Two grids exist:
+
+**`Buttons15`** — the classic 15-key layout (keys 0–6 muscle-memory
+fixed): `home/away_score_change` (±1), `start_timer`, `stop_timer`,
+`timeout_home/away`, `side_change`, `referee_whistle`,
+`technical_timeout`, `next_period`, `passive_home/away/pass`.
+
+**`Buttons32`** — the XL grid from issue #81 (home left, away right,
+mirrored):
+
+```
+row 1  Home Goal | TO Home | undo H | Timer Start | Timer Stop | undo A | TO Away | Away Goal
+row 2  Home 7m   | 7m miss H | Passive H | CLOCK | PERIOD | Passive A | 7m miss A | Away 7m
+row 3  TO undos, skip break, log undo, passive clear, hide/show, 7m start/stop
+row 4  yellow/2min/red Home | whistle | Reset(2x) | red/2min/yellow Away
+```
+
+- **Clock**: the two keys under the timer keys show the live game
+  clock and period name (repainted on every state update — one-second
+  resolution).
+- **Time-out policy (#81)**: the server enforces max 3 per match, 2
+  per half, none in OT and one per team from match minute 55; the
+  deck renders the TO key blank when `home/away_timeouts.available`
+  is false.
+- **Number pad**: pressing goal, 7m, 7m-miss, card or 2-min paints
+  jersey numbers 1–16 (team color) over rows 3–4; pressing a number
+  sends `annotate_last {side, player}` which attaches it to the
+  event (goals also update the scorer list). The pad lapses after
+  45 s or on the number press. 7m throws use `home/away_7m` (goal)
+  and `home/away_7m_miss`; cards/suspensions press with player
+  `??` and rely on the pad.
+- **Reset** only fires on a double press within 2 s ("Press Again?").
+
+When the scorebug protocol changes, update layout.go and the scorebug
+together.
 
 ## Tests
 

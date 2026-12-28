@@ -27,22 +27,24 @@ class TimeoutQuotaTest(unittest.TestCase):
         self.assertFalse(q["over_half"])
 
     def test_over_quota_flags(self):
-        for _ in range(3):
-            self.s.start_timeout_home()
-        self.s.start_timeout_home()  # 4th: allowed but flagged
+        # #81: over-quota states are now ENFORCED (start_timeout no-ops);
+        # the flags remain for display, so build the over-quota list
+        # directly.
+        self.s.home_timeouts_taken = ["half1", "half1", "half2", "half2"]
         self.assertTrue(self.s._timeout_quota(self.s.home_timeouts_taken)["over_total"])
+        self.s.start_timeout_home()  # enforced: must be a no-op
+        self.assertEqual(len(self.s.home_timeouts_taken), 4)
 
     def test_third_timeout_in_one_half_flags_half_quota(self):
-        self.s.start_timeout_away()
-        self.s.start_timeout_away()
+        self.s.away_timeouts_taken = ["half1", "half1"]
         self.assertFalse(self.s._timeout_quota(self.s.away_timeouts_taken)["over_half"])
-        self.s.start_timeout_away()
+        self.s.away_timeouts_taken.append("half1")
         self.assertTrue(self.s._timeout_quota(self.s.away_timeouts_taken)["over_half"])
 
     def test_ot_slot_and_flag(self):
         self.s.next_period()
         self.s.next_period()  # -> "60 Min" counts as overtime slot
-        self.assertEqual(self.s._period_slot(), "ot")
+        self.assertTrue(self.s._period_slot().startswith("ot"))
         self.s.start_timeout_home()
         self.assertTrue(self.s._timeout_quota(self.s.home_timeouts_taken)["ot_used"])
 
@@ -52,7 +54,8 @@ class TimeoutQuotaTest(unittest.TestCase):
         self.assertEqual(
             q,
             {"total": 1, "max": 3, "half1": 1, "half2": 0, "ot": 0,
-             "over_total": False, "over_half": False, "ot_used": False},
+             "over_total": False, "over_half": False, "ot_used": False,
+             "available": True, "reason": ""},
         )
 
     def test_reset_clears_taken(self):

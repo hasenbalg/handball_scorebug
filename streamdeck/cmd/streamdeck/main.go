@@ -102,7 +102,9 @@ func main() {
 		log.Printf("deck reset: %v", err)
 	}
 	deck.SetBrightness(t, model, 80)
-	bound := layout.BoundKeys(model.Keys)
+	btns := layout.LayoutFor(model.Keys)
+	bound := len(btns)
+	padLo, padHi, hasPad := layout.PadRange(model.Keys)
 	store.SetDeck(model.Name, model.Keys, bound)
 	log.Printf("connected to %s (%d keys)", model.Name, model.Keys)
 
@@ -112,6 +114,8 @@ func main() {
 	var uiMu sync.Mutex  // shown + lastState
 	var usbMu sync.Mutex // one USB image writer at a time
 	lastState := map[string]any{}
+	var padSide string
+	var padDeadline time.Time
 
 	paint := func(i int, v layout.Visual) bool {
 		img, err := deck.KeyImage(model, v.Label, v.Color, deck.Dot(v.Dot))
@@ -137,9 +141,13 @@ func main() {
 	refresh := func(state map[string]any) {
 		uiMu.Lock()
 		lastState = state
+		padOn := padSide != ""
 		uiMu.Unlock()
 		for i := 0; i < bound; i++ {
-			v := layout.KeyVisuals(state, i)
+			if hasPad && padOn && i >= padLo && i <= padHi {
+				continue // the number pad owns these cells (#81)
+			}
+			v := layout.KeyVisuals(btns[i], state)
 			uiMu.Lock()
 			old, ok := shown[i]
 			uiMu.Unlock()
@@ -152,6 +160,47 @@ func main() {
 				uiMu.Unlock()
 			}
 		}
+	}
+
+	// --- jersey-number pad (#81): an event key arms the pad for its
+	// team; a number press annotates the event; the pad lapses after
+	// 45 s or on the number press.
+	paintPad := func(side string) {
+		for i, v := range layout.PadVisuals(snapshot(), side) {
+			k := padLo + i
+			if paint(k, v) {
+				uiMu.Lock()
+				shown[k] = v
+				uiMu.Unlock()
+			}
+		}
+	}
+
+	clearPad := func() {
+		uiMu.Lock()
+		padSide = ""
+		uiMu.Unlock()
+		refresh(snapshot())
+	}
+
+	armPad := func(side string) {
+		if !hasPad {
+			return
+		}
+		uiMu.Lock()
+		padSide = side
+		padDeadline = time.Now().Add(45 * time.Second)
+		uiMu.Unlock()
+		paintPad(side)
+		go func() {
+			time.Sleep(46 * time.Second)
+			uiMu.Lock()
+			expired := padSide != "" && !time.Now().Before(padDeadline)
+			uiMu.Unlock()
+			if expired {
+				clearPad()
+			}
+		}()
 	}
 
 	// key polling -> emit channel. Confirm buttons need two presses
@@ -177,7 +226,19 @@ func main() {
 				if !pressed || k >= bound {
 					continue
 				}
-				btn := layout.Buttons[k]
+				// an active number pad claims its cells first (#81)
+				if hasPad {
+					uiMu.Lock()
+					side, active := padSide, padSide != "" && time.Now().Before(padDeadline)
+					uiMu.Unlock()
+					if active && k >= padLo && k <= padHi {
+						emitCh <- map[string]any{"annotate_last": map[string]any{
+							"side": side, "player": k - padLo + 1}}
+						clearPad()
+						continue
+					}
+				}
+				btn := btns[k]
 				if btn.Confirm > 0 {
 					if time.Since(confirmAt[k]) <= btn.Confirm {
 						confirmAt[k] = time.Time{}
@@ -199,7 +260,7 @@ func main() {
 						if time.Since(confirmAt[idx]) <= win {
 							return // second press (or a new arm) owns the key now
 						}
-						v := layout.KeyVisuals(snapshot(), idx)
+						v := layout.KeyVisuals(btns[idx], snapshot())
 						if paint(idx, v) {
 							uiMu.Lock()
 							shown[idx] = v
@@ -210,6 +271,9 @@ func main() {
 				}
 				if p := btn.PressFor(snapshot()); p != nil {
 					emitCh <- p
+				}
+				if btn.Pad != "" {
+					armPad(btn.Pad)
 				}
 			}
 		}

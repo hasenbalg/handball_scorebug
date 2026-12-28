@@ -187,6 +187,23 @@ def apply_update(state, data):
             if idx is not None:
                 getattr(state, f"delete_card_{side}")(idx)
 
+    # In-game 7-metre throws (#81): value may be bool or a player number
+    for side in ("home", "away"):
+        key = f"{side}_7m"
+        if key in data and data[key]:
+            v = data[key]
+            state.seven_m(side, v if not isinstance(v, bool) else None, scored=True)
+        key = f"{side}_7m_miss"
+        if key in data and data[key]:
+            v = data[key]
+            state.seven_m(side, v if not isinstance(v, bool) else None, scored=False)
+
+    # Number-pad annotation (#81): attach a number to the last event
+    if data.get("annotate_last"):
+        a = data["annotate_last"]
+        if isinstance(a, dict) and a.get("side") in ("home", "away"):
+            state.annotate_last(a["side"], a.get("player", "??"))
+
     # Timeouts
     if data.get("timeout_home"):
         state.start_timeout_home()
@@ -472,6 +489,43 @@ class ScoreboardState:
             self.match_log.pop()
             self.log_version += 1
 
+    def seven_m(self, side: str, player=None, scored: bool = True):
+        """In-game 7-metre throw (#81): a goal counts as a normal goal but
+        is tagged in the log; a miss scores nothing but ends the passive
+        phase and is logged for the number-pad flow."""
+        key = _player_key(player) if player else None
+        if scored:
+            self.goal(side, key)
+            if self.match_log:
+                self.match_log[-1]["detail"] = "7m"
+                self.log_version += 1
+        else:
+            self.clear_passive()  # a shot ends the 7:4 phase
+            self.log_event("7m", side=side, player=key, detail="miss")
+
+    def annotate_last(self, side: str, player) -> bool:
+        """Attach a jersey number to the most recent unannotated event of
+        this side (goal / 7m / card / suspension). Backs the deck's
+        number pad: the event lands immediately, the number follows."""
+        key = _player_key(player)
+        annotatable = ("goal", "7m", "card", "suspension")
+        for entry in reversed(self.match_log):
+            if (entry.get("side") == side and entry.get("type") in annotatable
+                    and entry.get("player") in (None, "", "??")):
+                entry["player"] = key
+                self.log_version += 1
+                if entry["type"] == "goal":
+                    scorers = (self.home_goal_scorers if side == "home"
+                               else self.away_goal_scorers)
+                    for i in range(len(scorers) - 1, -1, -1):
+                        if scorers[i] in (None, "", "??"):
+                            scorers[i] = key
+                            break
+                    if self.last_scorer and self.last_scorer.get("player") in (None, "", "??"):
+                        self.last_scorer["player"] = key
+                return True
+        return False
+
     # ----- Score / scorers (#4) -----
 
     def goal(self, side: str, scorer: str | None = None):
@@ -579,26 +633,61 @@ class ScoreboardState:
         return 0
 
     def _period_slot(self) -> str:
-        """Rule slot of the current period for the TO quota (2:4 Comment)."""
+        """Rule slot of the current period for the TO quota (2:4 Comment).
+        A '+L' suffix marks a time-out taken from match minute 55 (#81)."""
         name = self.period_name
         if name == "1st Half":
-            return "half1"
-        if name == "2nd Half":
-            return "half2"
-        return "ot"
+            slot = "half1"
+        elif name == "2nd Half":
+            slot = "half2"
+        else:
+            slot = "ot"
+        if self._total_elapsed_seconds() >= 55 * 60:
+            slot += "+L"
+        return slot
+
+    def _total_elapsed_seconds(self) -> int:
+        """Game time played across all periods (match minute for #81)."""
+        defs = self.period_definitions()
+        return sum(d[1] for d in defs[:self.period_index]) + self.elapsed_seconds
 
     @staticmethod
-    def _timeout_quota(taken: list) -> dict:
+    def _timeout_quota(taken: list, slot: str = "", late: bool = False) -> dict:
         """Quota view of a team's taken time-outs: max 3 per match, max 2
-        per regular half, none in overtime (2:4 Comment). Flags only."""
-        h1, h2, ot = taken.count("half1"), taken.count("half2"), taken.count("ot")
+        per regular half, none in overtime (2:4 Comment), and from match
+        minute 55 at most one per team (#81). 'available' says whether
+        ANOTHER time-out may still be taken right now; clients must hide
+        or disable their controls on it."""
+        base = [s.split("+")[0] for s in taken]
+        late_used = sum(1 for s in taken if s.endswith("+L"))
+        h1, h2, ot = base.count("half1"), base.count("half2"), base.count("ot")
+        available, reason = True, ""
+        if len(taken) >= 3:
+            available, reason = False, "total"
+        elif ot >= 1:
+            available, reason = False, "overtime"
+        elif slot in ("half1", "half2") and base.count(slot) >= 2:
+            available, reason = False, "half"
+        elif late and late_used >= 1:
+            available, reason = False, "late"
         return {
             "total": len(taken), "max": 3,
             "half1": h1, "half2": h2, "ot": ot,
             "over_total": len(taken) > 3,
             "over_half": h1 > 2 or h2 > 2,
             "ot_used": ot > 0,
+            "available": available, "reason": reason,
         }
+
+    def _quota_args(self) -> tuple:
+        """(current slot base name, late-window flag) for quota views."""
+        slot = self._period_slot()
+        return slot.split("+")[0], slot.endswith("+L")
+
+    def _timeout_available(self, side: str) -> bool:
+        taken = (self.home_timeouts_taken if side == "home"
+                 else self.away_timeouts_taken)
+        return self._timeout_quota(taken, *self._quota_args())["available"]
 
     def update_time(self):
         if self.running and self.start_time is not None:
@@ -815,6 +904,8 @@ class ScoreboardState:
     # ----- Timeouts -----
 
     def start_timeout_home(self):
+        if not self._timeout_available("home"):
+            return  # #81: quota enforced here, so web and deck cannot exceed it
         self.home_timeout_end = time.time() + self.TIMEOUT_DURATION
         self.home_timeouts_taken.append(self._period_slot())
         self.stop_timer()
@@ -822,6 +913,8 @@ class ScoreboardState:
         self.log_event("timeout", side="home")
 
     def start_timeout_away(self):
+        if not self._timeout_available("away"):
+            return  # #81
         self.away_timeout_end = time.time() + self.TIMEOUT_DURATION
         self.away_timeouts_taken.append(self._period_slot())
         self.stop_timer()
@@ -1070,6 +1163,8 @@ class ScoreboardState:
             "home_goal_scorers": self.home_goal_scorers,
             "away_goal_scorers": self.away_goal_scorers,
             "last_scorer": self.last_scorer,
-            "home_timeouts": self._timeout_quota(self.home_timeouts_taken),
-            "away_timeouts": self._timeout_quota(self.away_timeouts_taken),
+            "home_timeouts": self._timeout_quota(
+                self.home_timeouts_taken, *self._quota_args()),
+            "away_timeouts": self._timeout_quota(
+                self.away_timeouts_taken, *self._quota_args()),
         }

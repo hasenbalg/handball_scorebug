@@ -1,6 +1,13 @@
 // Package layout is the pure button model of the Stream Deck
 // controller: payloads, labels and status dots derived from the
 // scorebug state dict. No hardware, no rendering — fully testable.
+//
+// Two grids exist:
+//
+//	Buttons15 — the classic 15-key layout (muscle memory fixed)
+//	Buttons32 — the XL grid from issue #81 (home left / away right,
+//	            mirrored; clock under the timer keys; rows 3-4 double
+//	            as the jersey-number pad after an event)
 package layout
 
 import "time"
@@ -16,22 +23,27 @@ const (
 
 // Button describes one physical key.
 //
+//	Label:   static text; LabelFn overrides it from live state
 //	Color:   "home"/"away" pulls the border color from state
 //	Quota:   "home"/"away" renders the live time-out quota in the label
 //	Dot:     predicate over the scorebug state -> status dot
-//	XL:      only bound on decks with more than 15 keys
+//	Hide:    render the key blank (e.g. time-outs exhausted, #81)
 //	Dynamic: builds the press payload from the latest state (toggles)
 //	Confirm: requires a second press within this window before the
 //	         payload is emitted (destructive actions)
+//	Pad:     "home"/"away" — pressing this key opens that team's
+//	         jersey-number pad (#81); the number annotates the event
 type Button struct {
 	Label   string
+	LabelFn func(state map[string]any) string
 	Press   map[string]any
 	Color   string
 	Quota   string
 	Dot     func(state map[string]any) DotKind
-	XL      bool
+	Hide    func(state map[string]any) bool
 	Dynamic func(state map[string]any) map[string]any
 	Confirm time.Duration
+	Pad     string
 }
 
 // PressFor returns the payload to emit, resolving toggles against the
@@ -43,9 +55,9 @@ func (b Button) PressFor(state map[string]any) map[string]any {
 	return b.Press
 }
 
-// Buttons is the deck layout. Keys 0-6 keep their historical
-// positions (muscle memory); the XL block is contiguous at the end.
-var Buttons = []Button{
+// Buttons15 is the classic 15-key layout. Keys 0-6 are muscle-memory
+// fixed; the XL grid is deliberately different (#81).
+var Buttons15 = []Button{
 	{Label: "Home +1", Press: map[string]any{"home_score_change": 1}, Color: "home"},
 	{Label: "Away +1", Press: map[string]any{"away_score_change": 1}, Color: "away"},
 	{Label: "Timer\nStart", Press: map[string]any{"start_timer": true},
@@ -67,57 +79,126 @@ var Buttons = []Button{
 		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] == "away") }},
 	{Label: "Pass\n−1", Press: map[string]any{"passive_pass": true},
 		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] != nil) }},
-	// --- extended keys, only bound on decks with >15 keys (XL/Pedestal)
-	{Label: "Home TO\nundo", Press: map[string]any{"undo_timeout_home": true}, Color: "home", XL: true},
-	{Label: "Away TO\nundo", Press: map[string]any{"undo_timeout_away": true}, Color: "away", XL: true},
+}
+
+// timeoutAvailable reads the server's enforced quota flag (#81). A
+// server without the field (older build) keeps the key visible.
+func timeoutAvailable(s map[string]any, side string) bool {
+	q, ok := s[side+"_timeouts"].(map[string]any)
+	if !ok {
+		return true
+	}
+	av, ok := q["available"].(bool)
+	return !ok || av
+}
+
+func clockLabel(s map[string]any) string {
+	if t, ok := s["time"].(string); ok && t != "" {
+		return t
+	}
+	return "--:--"
+}
+
+func periodLabel(s map[string]any) string {
+	if p, ok := s["period_name"].(string); ok && p != "" {
+		return p
+	}
+	return "—"
+}
+
+// Buttons32 is the XL grid (4 rows x 8 columns): home half on the
+// left, away half mirrored on the right, per the issue #81 sheet:
+//
+//	row 1: H Goal | TO-H | undo-H | Start | Stop | undo-A | TO-A | A Goal
+//	row 2: H 7m | 7m-H miss | pass-H | CLOCK | PERIOD | pass-A | 7m-A miss | A 7m
+//	row 3: utility block — doubles as number-pad cells 16-23
+//	row 4: yellow-H | 2min-H | red-H | whistle | reset | red-A | 2min-A | yellow-A
+//	       (doubles as number-pad cells 24-31)
+//
+// Card/suspension presses carry an empty dict so the server logs the
+// event with player "??"; the number pad then annotates it (#81).
+var Buttons32 = []Button{
+	// row 1
+	{Label: "Home\nGoal", Press: map[string]any{"home_score_change": 1}, Color: "home", Pad: "home"},
+	{Label: "Timeout\nHome", Press: map[string]any{"timeout_home": true}, Color: "home", Quota: "home",
+		Hide: func(s map[string]any) bool { return !timeoutAvailable(s, "home") }},
+	{Label: "Home −1\nundo", Press: map[string]any{"home_score_change": -1}, Color: "home"},
+	{Label: "Timer\nStart", Press: map[string]any{"start_timer": true},
+		Dot: func(s map[string]any) DotKind { return dotBool(!truthy(s["running"])) }},
+	{Label: "Timer\nStop", Press: map[string]any{"stop_timer": true},
+		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["running"])) }},
+	{Label: "Away −1\nundo", Press: map[string]any{"away_score_change": -1}, Color: "away"},
+	{Label: "Timeout\nAway", Press: map[string]any{"timeout_away": true}, Color: "away", Quota: "away",
+		Hide: func(s map[string]any) bool { return !timeoutAvailable(s, "away") }},
+	{Label: "Away\nGoal", Press: map[string]any{"away_score_change": 1}, Color: "away", Pad: "away"},
+	// row 2
+	{Label: "Home\n7m", Press: map[string]any{"home_7m": true}, Color: "home", Pad: "home"},
+	{Label: "7m miss\nHome", Press: map[string]any{"home_7m_miss": true}, Color: "home", Pad: "home"},
+	{Label: "Passive\nHome", Press: map[string]any{"passive_home": true}, Color: "home",
+		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] == "home") }},
+	{Label: "00:00", LabelFn: clockLabel},
+	{Label: "—", LabelFn: periodLabel},
+	{Label: "Passive\nAway", Press: map[string]any{"passive_away": true}, Color: "away",
+		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] == "away") }},
+	{Label: "7m miss\nAway", Press: map[string]any{"away_7m_miss": true}, Color: "away", Pad: "away"},
+	{Label: "Away\n7m", Press: map[string]any{"away_7m": true}, Color: "away", Pad: "away"},
+	// row 3 — utility block, number-pad territory
+	{Label: "Home TO\nundo", Press: map[string]any{"undo_timeout_home": true}, Color: "home"},
+	{Label: "Away TO\nundo", Press: map[string]any{"undo_timeout_away": true}, Color: "away"},
 	{Label: "Skip\nBreak", Press: map[string]any{"skip_break": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["break_active"])) }, XL: true},
+		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["break_active"])) }},
+	{Label: "Log\nundo", Press: map[string]any{"log_delete_last": true}},
 	{Label: "Passive\nclear", Press: map[string]any{"passive_clear": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] != nil) }, XL: true},
-	{Label: "Log\nundo", Press: map[string]any{"log_delete_last": true}, XL: true},
-	{Label: "Hide\nShow", XL: true,
-		Dynamic: func(s map[string]any) map[string]any {
-			return map[string]any{"hide_scorebug": !truthy(s["hide_scorebug"])}
-		},
-		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["hide_scorebug"])) }},
-	// --- 7m shootout block (only useful when a match goes to 7m)
-	{Label: "7m\nStart", Press: map[string]any{"shootout_start": true}, XL: true,
+		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] != nil) }},
+	{Label: "Hide\nShow", Dynamic: func(s map[string]any) map[string]any {
+		return map[string]any{"hide_scorebug": !truthy(s["hide_scorebug"])}
+	}, Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["hide_scorebug"])) }},
+	{Label: "7m\nStart", Press: map[string]any{"shootout_start": true},
 		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["shootout_active"])) }},
-	{Label: "7m Home\nscore", Press: map[string]any{"shootout_home_goal": true}, Color: "home", XL: true},
-	{Label: "7m Home\nmiss", Press: map[string]any{"shootout_home_miss": true}, Color: "home", XL: true},
-	{Label: "7m Away\nscore", Press: map[string]any{"shootout_away_goal": true}, Color: "away", XL: true},
-	{Label: "7m Away\nmiss", Press: map[string]any{"shootout_away_miss": true}, Color: "away", XL: true},
-	{Label: "7m Home\nundo", Press: map[string]any{"shootout_undo_home": true}, Color: "home", XL: true},
-	{Label: "7m Away\nundo", Press: map[string]any{"shootout_undo_away": true}, Color: "away", XL: true},
-	{Label: "7m\nStop", Press: map[string]any{"shootout_stop": true}, XL: true,
+	{Label: "7m\nStop", Press: map[string]any{"shootout_stop": true},
 		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["shootout_active"])) }},
-	// destructive: needs two presses within 2 s
-	{Label: "Reset\n(2x)", Press: map[string]any{"reset": true}, XL: true, Confirm: 2 * time.Second},
+	// row 4 — penalties (mirrored), number-pad territory
+	{Label: "Yellow\nHome", Press: map[string]any{"add_card_home": map[string]any{}}, Color: "home", Pad: "home"},
+	{Label: "2 min\nHome", Press: map[string]any{"add_suspension_home": map[string]any{}}, Color: "home", Pad: "home"},
+	{Label: "Red\nHome", Press: map[string]any{"add_card_home": map[string]any{"card": "red"}}, Color: "home", Pad: "home"},
+	{Label: "Whistle\n(2:8)", Press: map[string]any{"referee_whistle": true},
+		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["running"])) }},
+	{Label: "Reset\n(2x)", Press: map[string]any{"reset": true}, Confirm: 2 * time.Second},
+	{Label: "Red\nAway", Press: map[string]any{"add_card_away": map[string]any{"card": "red"}}, Color: "away", Pad: "away"},
+	{Label: "2 min\nAway", Press: map[string]any{"add_suspension_away": map[string]any{}}, Color: "away", Pad: "away"},
+	{Label: "Yellow\nAway", Press: map[string]any{"add_card_away": map[string]any{}}, Color: "away", Pad: "away"},
 }
 
-func dotBool(b bool) DotKind {
-	if b {
-		return DotWhite
+// LayoutFor returns the grid a deck with keyCount physical keys uses.
+func LayoutFor(keyCount int) []Button {
+	if keyCount > 15 {
+		return Buttons32
 	}
-	return DotNone
+	return Buttons15
 }
 
-func truthy(v any) bool {
-	b, _ := v.(bool)
-	return b
-}
+// BoundKeys reports how many layout entries a deck with keyCount
+// physical keys gets.
+func BoundKeys(keyCount int) int { return len(LayoutFor(keyCount)) }
 
-// BoundKeys reports how many Buttons entries a deck with keyCount
-// physical keys gets. The XL block is contiguous at the end.
-func BoundKeys(keyCount int) int {
-	n := 0
-	for _, b := range Buttons {
-		if b.XL && keyCount <= 15 {
-			break
-		}
-		n++
+// PadRange reports the number-pad cell range (inclusive) on XL grids:
+// rows 3-4, sixteen cells for jersey numbers 1-16 (#81).
+func PadRange(keyCount int) (lo, hi int, ok bool) {
+	if keyCount <= 15 {
+		return 0, 0, false
 	}
-	return n
+	return 16, 31, true
+}
+
+// PadVisuals renders the jersey-number pad for one side: numbers
+// 1-16 across the pad cells, bordered in the team's color.
+func PadVisuals(state map[string]any, side string) []Visual {
+	color, _ := state[side+"_color"].(string)
+	out := make([]Visual, 0, 16)
+	for n := 1; n <= 16; n++ {
+		out = append(out, Visual{Label: itoa(n), Color: color, Dot: DotNone})
+	}
+	return out
 }
 
 // Visual is the render signature of one key: unchanged keys are not
@@ -128,10 +209,12 @@ type Visual struct {
 	Dot   DotKind
 }
 
-// KeyVisuals derives the render signature for one key from the
+// KeyVisuals derives the render signature for one button from the
 // scorebug state (a decoded Socket.IO state_update payload).
-func KeyVisuals(state map[string]any, index int) Visual {
-	btn := Buttons[index]
+func KeyVisuals(btn Button, state map[string]any) Visual {
+	if btn.Hide != nil && btn.Hide(state) {
+		return Visual{} // blank key: hidden per server policy (#81)
+	}
 	color := ""
 	switch btn.Color {
 	case "home":
@@ -140,6 +223,9 @@ func KeyVisuals(state map[string]any, index int) Visual {
 		color, _ = state["away_color"].(string)
 	}
 	label := btn.Label
+	if btn.LabelFn != nil {
+		label = btn.LabelFn(state)
+	}
 	dot := DotNone
 	if btn.Dot != nil {
 		dot = btn.Dot(state)
@@ -158,6 +244,18 @@ func KeyVisuals(state map[string]any, index int) Visual {
 		}
 	}
 	return Visual{Label: label, Color: color, Dot: dot}
+}
+
+func dotBool(b bool) DotKind {
+	if b {
+		return DotWhite
+	}
+	return DotNone
+}
+
+func truthy(v any) bool {
+	b, _ := v.(bool)
+	return b
 }
 
 func firstLine(s string) string {

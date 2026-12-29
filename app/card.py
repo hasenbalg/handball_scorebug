@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 @dataclass
 class Card:
-    player: str
+    # (#88) cards are team-level: jersey numbers cannot be provided.
     start_time: float
     duration: int
     color: str  # "yellow" or "red"
@@ -14,7 +14,6 @@ class Card:
 
     def to_dict(self) -> dict:
         return {
-            "player": self.player,
             "color": self.color,
             "remaining": self.remaining()
         }

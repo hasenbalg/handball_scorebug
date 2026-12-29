@@ -5,9 +5,8 @@
 // Two grids exist:
 //
 //	Buttons15 — the classic 15-key layout (muscle memory fixed)
-//	Buttons32 — the XL grid from issue #81 (home left / away right,
-//	            mirrored; clock under the timer keys; rows 3-4 double
-//	            as the jersey-number pad after an event)
+//	Buttons32 — the XL grid from issue #81 (home left / away
+//	right, mirrored; unlabelled cells stay blank)
 package layout
 
 import "time"
@@ -31,8 +30,6 @@ const (
 //	Dynamic: builds the press payload from the latest state (toggles)
 //	Confirm: requires a second press within this window before the
 //	         payload is emitted (destructive actions)
-//	Pad:     "home"/"away" — pressing this key opens that team's
-//	         jersey-number pad (#81); the number annotates the event
 type Button struct {
 	Label   string
 	LabelFn func(state map[string]any) string
@@ -43,7 +40,6 @@ type Button struct {
 	Hide    func(state map[string]any) bool
 	Dynamic func(state map[string]any) map[string]any
 	Confirm time.Duration
-	Pad     string
 }
 
 // PressFor returns the payload to emit, resolving toggles against the
@@ -98,17 +94,14 @@ func timeoutAvailable(s map[string]any, side string) bool {
 //
 //	row 1: H Goal | TO-H | — | Start | Stop | — | TO-A | A Goal
 //	row 2: H 7m | 7m-H miss | — | — | — | — | 7m-A miss | A 7m
-//	row 3: — — — — — — — —   (number-pad cells 16-23)
-//	row 4: yellow-H | 2min-H | red-H | — | — | red-A | 2min-A | yellow-A
-//	       (number-pad cells 24-31)
+// row 3: — — — — — — — —
+// row 4: yellow-H | 2min-H | red-H | — | — | red-A | 2min-A | yellow-A
 //
-// Rows 3-4 double as the jersey-number pad (#81): a goal, 7m, card
-// or 2-min press flips them to 1-16 for 45 s. Card/suspension
-// presses carry an empty dict so the server logs the event with
-// player "??"; the pad then annotates it.
+// #88: player numbers cannot be provided — the jersey-number pad and
+// annotate_last are gone; cards/suspensions are plain team-level keys.
 var Buttons32 = []Button{
 	// row 1
-	{Label: "Home\nGoal", Press: map[string]any{"home_score_change": 1}, Color: "home", Pad: "home"},
+	{Label: "Home\nGoal", Press: map[string]any{"home_score_change": 1}, Color: "home"},
 	{Label: "Timeout\nHome", Press: map[string]any{"timeout_home": true}, Color: "home", Quota: "home",
 		Hide: func(s map[string]any) bool { return !timeoutAvailable(s, "home") }},
 	{},
@@ -119,23 +112,23 @@ var Buttons32 = []Button{
 	{},
 	{Label: "Timeout\nAway", Press: map[string]any{"timeout_away": true}, Color: "away", Quota: "away",
 		Hide: func(s map[string]any) bool { return !timeoutAvailable(s, "away") }},
-	{Label: "Away\nGoal", Press: map[string]any{"away_score_change": 1}, Color: "away", Pad: "away"},
+	{Label: "Away\nGoal", Press: map[string]any{"away_score_change": 1}, Color: "away"},
 	// row 2
-	{Label: "Home\n7m", Press: map[string]any{"home_7m": true}, Color: "home", Pad: "home"},
-	{Label: "7m miss\nHome", Press: map[string]any{"home_7m_miss": true}, Color: "home", Pad: "home"},
+	{Label: "Home\n7m", Press: map[string]any{"home_7m": true}, Color: "home"},
+	{Label: "7m miss\nHome", Press: map[string]any{"home_7m_miss": true}, Color: "home"},
 	{}, {}, {}, {},
-	{Label: "7m miss\nAway", Press: map[string]any{"away_7m_miss": true}, Color: "away", Pad: "away"},
-	{Label: "Away\n7m", Press: map[string]any{"away_7m": true}, Color: "away", Pad: "away"},
-	// row 3 — blank per sheet; number-pad cells
+	{Label: "7m miss\nAway", Press: map[string]any{"away_7m_miss": true}, Color: "away"},
+	{Label: "Away\n7m", Press: map[string]any{"away_7m": true}, Color: "away"},
+	// row 3 — blank per sheet
 	{}, {}, {}, {}, {}, {}, {}, {},
-	// row 4 — penalties (mirrored); number-pad cells
-	{Label: "Yellow\nHome", Press: map[string]any{"add_card_home": map[string]any{}}, Color: "home", Pad: "home"},
-	{Label: "2 min\nHome", Press: map[string]any{"add_suspension_home": map[string]any{}}, Color: "home", Pad: "home"},
-	{Label: "Red\nHome", Press: map[string]any{"add_card_home": map[string]any{"card": "red"}}, Color: "home", Pad: "home"},
+	// row 4 — penalties (mirrored)
+	{Label: "Yellow\nHome", Press: map[string]any{"add_card_home": true}, Color: "home"},
+	{Label: "2 min\nHome", Press: map[string]any{"add_suspension_home": true}, Color: "home"},
+	{Label: "Red\nHome", Press: map[string]any{"add_card_home": map[string]any{"card": "red"}}, Color: "home"},
 	{}, {},
-	{Label: "Red\nAway", Press: map[string]any{"add_card_away": map[string]any{"card": "red"}}, Color: "away", Pad: "away"},
-	{Label: "2 min\nAway", Press: map[string]any{"add_suspension_away": map[string]any{}}, Color: "away", Pad: "away"},
-	{Label: "Yellow\nAway", Press: map[string]any{"add_card_away": map[string]any{}}, Color: "away", Pad: "away"},
+	{Label: "Red\nAway", Press: map[string]any{"add_card_away": map[string]any{"card": "red"}}, Color: "away"},
+	{Label: "2 min\nAway", Press: map[string]any{"add_suspension_away": true}, Color: "away"},
+	{Label: "Yellow\nAway", Press: map[string]any{"add_card_away": true}, Color: "away"},
 }
 
 // LayoutFor returns the grid a deck with keyCount physical keys uses.
@@ -149,26 +142,6 @@ func LayoutFor(keyCount int) []Button {
 // BoundKeys reports how many layout entries a deck with keyCount
 // physical keys gets.
 func BoundKeys(keyCount int) int { return len(LayoutFor(keyCount)) }
-
-// PadRange reports the number-pad cell range (inclusive) on XL grids:
-// rows 3-4, sixteen cells for jersey numbers 1-16 (#81).
-func PadRange(keyCount int) (lo, hi int, ok bool) {
-	if keyCount <= 15 {
-		return 0, 0, false
-	}
-	return 16, 31, true
-}
-
-// PadVisuals renders the jersey-number pad for one side: numbers
-// 1-16 across the pad cells, bordered in the team's color.
-func PadVisuals(state map[string]any, side string) []Visual {
-	color, _ := state[side+"_color"].(string)
-	out := make([]Visual, 0, 16)
-	for n := 1; n <= 16; n++ {
-		out = append(out, Visual{Label: itoa(n), Color: color, Dot: DotNone})
-	}
-	return out
-}
 
 // Visual is the render signature of one key: unchanged keys are not
 // re-uploaded over USB.

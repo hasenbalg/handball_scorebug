@@ -9,7 +9,6 @@ import logging
 import os
 import re
 import time
-from collections import Counter
 logging.getLogger("geventwebsocket.handler").setLevel(logging.WARNING)
 logging.basicConfig(level=logging.DEBUG)
 log = logging.getLogger("timer")
@@ -115,12 +114,6 @@ def _safe_filename(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", name)[:60] or "match"
 
 
-def _goals_per_player(scorers: list) -> dict:
-    """{'7': 3, '11': 2, '': 1} — goals keyed by player number, '' = unrecorded."""
-    counts = Counter(s if s is not None else "" for s in scorers)
-    return {k: v for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))}
-
-
 def build_report(state: ScoreboardState) -> dict:
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -139,10 +132,6 @@ def build_report(state: ScoreboardState) -> dict:
         "timeouts": {
             "home": state.home_timeouts_taken,
             "away": state.away_timeouts_taken,
-        },
-        "goals_per_player": {
-            "home": _goals_per_player(state.home_goal_scorers),
-            "away": _goals_per_player(state.away_goal_scorers),
         },
         "match_log": state.match_log,
     }
@@ -168,18 +157,10 @@ def report_csv(report: dict) -> str:
     w.writerow([report["home_team"], report["final_score"]["home"],
                 report["away_team"], report["final_score"]["away"]])
     w.writerow([])
-    w.writerow(["Goals per player", "Home #", "Home goals", "Away #", "Away goals"])
-    h = list(report["goals_per_player"]["home"].items())
-    a = list(report["goals_per_player"]["away"].items())
-    for i in range(max(len(h), len(a))):
-        hp, hg = h[i] if i < len(h) else ("", "")
-        ap, ag = a[i] if i < len(a) else ("", "")
-        w.writerow(["", hp or "(unknown)", hg, ap or "(unknown)", ag])
-    w.writerow([])
-    w.writerow(["Timeline", "Period", "Type", "Side", "Player", "Detail"])
+    w.writerow(["Timeline", "Period", "Type", "Side", "Detail"])
     for e in report["match_log"]:
         w.writerow([e["clock"], e["period"], e["type"], e["side"] or "",
-                    e["player"] or "", e["detail"] or ""])
+                    e.get("detail") or ""])
     return buf.getvalue()
 
 

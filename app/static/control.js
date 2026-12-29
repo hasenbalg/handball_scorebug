@@ -43,12 +43,10 @@ socket.on("state_update", (state) => {
     homeList.innerHTML = "";
     awayList.innerHTML = "";
 
-    // HOME suspensions
+    // (#88) team-level: no jersey numbers, just the remaining time
     (state.home_suspensions || []).forEach((s, index) => {
         const li = document.createElement("li");
-        const dqH = (state.home_disqualified || []).includes(s.player);
-        let text = `#${s.player} – ${formatTime(s.remaining)} (×${(state.home_suspension_counts || {})[s.player] || 1})${dqH ? " DQ" : ""}`;
-        li.textContent = text;
+        li.textContent = formatTime(s.remaining);
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -60,12 +58,9 @@ socket.on("state_update", (state) => {
         homeList.appendChild(li);
     });
 
-    // AWAY suspensions
     (state.away_suspensions || []).forEach((s, index) => {
         const li = document.createElement("li");
-        const dqA = (state.away_disqualified || []).includes(s.player);
-        let text = `#${s.player} – ${formatTime(s.remaining)} (×${(state.away_suspension_counts || {})[s.player] || 1})${dqA ? " DQ" : ""}`;
-        li.textContent = text;
+        li.textContent = formatTime(s.remaining);
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -83,14 +78,9 @@ socket.on("state_update", (state) => {
     homeCardsList.innerHTML = "";
     awayCardsList.innerHTML = "";
 
-    // HOME cards
     (state.home_cards || []).forEach((s, index) => {
         const li = document.createElement("li");
-                console.log(s);
-
-        // let text = `#${s.player}– ${s.color.toUpperCase()} – ${formatTime(s.remaining)}`;
-        let text = `#${s.player} – ${s.color} – ${formatTime(s.remaining)}`;
-        li.textContent = text;
+        li.textContent = `${s.color} – ${formatTime(s.remaining)}`;
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -103,14 +93,9 @@ socket.on("state_update", (state) => {
     });
 
 
-    // AWAY cards
     (state.away_cards || []).forEach((s, index) => {
         const li = document.createElement("li");
-        console.log(s);
-        
-        // let text = `#${s.player} – ${s.color.toUpperCase()} – ${formatTime(s.remaining)}`;
-        let text = `#${s.player} – ${s.color} – ${formatTime(s.remaining)}`;
-        li.textContent = text;
+        li.textContent = `${s.color} – ${formatTime(s.remaining)}`;
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -205,12 +190,10 @@ function isGreenish(hex) {
 
 function changeScore(team, delta) {
     if (delta > 0) {
-        // Goal: server-side increment + optional scorer (#4)
-        const input = document.getElementById(team + "_scorer");
-        const scorer = input ? input.value.trim() : "";
-        sendUpdate({ [team + "_score_change"]: 1, [team + "_scorer"]: scorer || null });
+        // Goal: server-side increment (#88: no scorer numbers)
+        sendUpdate({ [team + "_score_change"]: 1 });
     } else {
-        // Correction: remove last goal (and its scorer)
+        // Correction: remove last goal
         sendUpdate({ [team + "_score_change"]: -1 });
     }
 }
@@ -255,26 +238,13 @@ function applyTimeChange() {
 }
 
 function addSuspension(team) {
-    const id = team + "_susp_player";
-    const player = document.getElementById(id).value;
-    if (player) {
-        // send object with optional card
-        const payload = { player };
-        sendUpdate({ ["add_suspension_" + team]: payload });
-        document.getElementById(id).value = "";
-    }
+    // (#88) team-level suspension — no player number
+    sendUpdate({ ["add_suspension_" + team]: true });
 }
 
 function addCard(team, card) {
-    const id = team + "_card_player";
-    const player = document.getElementById(id).value;
-    if (player) {
-        // send object with optional card
-        const payload = { player };
-        if (card) payload.card = card;
-        sendUpdate({ ["add_card_" + team]: payload });
-        document.getElementById(id).value = "";
-    }
+    // (#88) team-level card; value carries only the color
+    sendUpdate({ ["add_card_" + team]: card ? { card } : true });
 }
 
 // Keyboard Shortcuts

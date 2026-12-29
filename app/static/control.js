@@ -43,10 +43,11 @@ socket.on("state_update", (state) => {
     homeList.innerHTML = "";
     awayList.innerHTML = "";
 
-    // (#88) team-level: no jersey numbers, just the remaining time
+    // (#91) optional manual jersey number + remaining time
     (state.home_suspensions || []).forEach((s, index) => {
         const li = document.createElement("li");
-        li.textContent = formatTime(s.remaining);
+        li.textContent = (s.player ? "#" + s.player + " " : "")
+            + formatTime(s.remaining);
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -60,7 +61,8 @@ socket.on("state_update", (state) => {
 
     (state.away_suspensions || []).forEach((s, index) => {
         const li = document.createElement("li");
-        li.textContent = formatTime(s.remaining);
+        li.textContent = (s.player ? "#" + s.player + " " : "")
+            + formatTime(s.remaining);
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -80,7 +82,7 @@ socket.on("state_update", (state) => {
 
     (state.home_cards || []).forEach((s, index) => {
         const li = document.createElement("li");
-        li.textContent = `${s.color} – ${formatTime(s.remaining)}`;
+        li.textContent = `${s.player ? "#" + s.player + " " : ""}${s.color} – ${formatTime(s.remaining)}`;
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -95,7 +97,7 @@ socket.on("state_update", (state) => {
 
     (state.away_cards || []).forEach((s, index) => {
         const li = document.createElement("li");
-        li.textContent = `${s.color} – ${formatTime(s.remaining)}`;
+        li.textContent = `${s.player ? "#" + s.player + " " : ""}${s.color} – ${formatTime(s.remaining)}`;
 
         const btn = document.createElement("button");
         btn.textContent = "Undo";
@@ -237,14 +239,26 @@ function applyTimeChange() {
     document.getElementById("time").value = '';
 }
 
+function _manualPlayer(inputId) {
+    // (#91) jersey number typed by hand; "" when the box is empty
+    const inp = document.getElementById(inputId);
+    if (!inp) return "";
+    const v = inp.value.trim().replace(/^#/, "");
+    inp.value = "";
+    return v.slice(0, 4);
+}
+
 function addSuspension(team) {
-    // (#88) team-level suspension — no player number
-    sendUpdate({ ["add_suspension_" + team]: true });
+    const player = _manualPlayer(team + "_susp_player");
+    sendUpdate({ ["add_suspension_" + team]: player ? { player } : true });
 }
 
 function addCard(team, card) {
-    // (#88) team-level card; value carries only the color
-    sendUpdate({ ["add_card_" + team]: card ? { card } : true });
+    const player = _manualPlayer(team + "_card_player");
+    const payload = {};
+    if (card) payload.card = card;
+    if (player) payload.player = player;
+    sendUpdate({ ["add_card_" + team]: Object.keys(payload).length ? payload : true });
 }
 
 // Keyboard Shortcuts

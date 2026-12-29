@@ -69,6 +69,18 @@ MAX_NAME_LEN = 60
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 
 
+def _player_key(value) -> str:
+    """(#91) Optional manual jersey number. Payloads may be bool (deck),
+    dict {player: ...} (web panel) or a bare number; anything that is
+    not a short non-empty string normalizes to "" (unknown)."""
+    if isinstance(value, dict):
+        value = value.get("player")
+    if value is None or isinstance(value, bool):
+        return ""
+    s = str(value).strip().lstrip("#")[:4]
+    return s
+
+
 def _safe_int(value, default=None):
     try:
         return int(value)
@@ -151,7 +163,7 @@ def apply_update(state, data):
     for side in ("home", "away"):
         key = f"add_suspension_{side}"
         if key in data:
-            state.add_suspension(side)
+            state.add_suspension(side, player=_player_key(data[key]))
         key = f"delete_suspension_{side}"
         if key in data:
             idx = _safe_int(data[key])
@@ -164,7 +176,8 @@ def apply_update(state, data):
         if key in data:
             card = data[key]
             color = card.get("card") if isinstance(card, dict) else None
-            getattr(state, f"add_card_{side}")(color)
+            getattr(state, f"add_card_{side}")(color,
+                                               player=_player_key(card))
         key = f"delete_card_{side}"
         if key in data:
             idx = _safe_int(data[key])
@@ -390,7 +403,10 @@ class ScoreboardState:
                         start = s.get("start_time") or 0
                         duration = s.get("duration") or 0
                         remaining = max(0, int(duration - (time.time() - start)))
-                    out.append(Suspension(remaining=remaining))
+                    out.append(Suspension(remaining=remaining,
+                                          player=_player_key(
+                                              s.get("player")))
+                                 )
                 else:
                     out.append(s)
             return out
@@ -406,7 +422,8 @@ class ScoreboardState:
                     out.append(Card(
                         start_time=c.get("start_time"),
                         duration=c.get("duration"),
-                        color=c.get("color")
+                        color=c.get("color"),
+                        player=_player_key(c.get("player"))
                     ))
                 else:
                     out.append(c)
@@ -435,18 +452,21 @@ class ScoreboardState:
     MAX_LOG_ENTRIES = 1000
 
     def log_event(self, type_: str, side: str | None = None,
-                  detail: str | None = None):
+                  detail: str | None = None, player: str = ""):
         """Append one event to the chronological match log.
-        (#88) entries carry no player field — old blobs may still have
-        one; renderers must treat a missing player as normal."""
-        self.match_log.append({
+        (#88/#91) the player field exists only when a number was typed
+        by hand; renderers must treat a missing player as normal."""
+        entry = {
             "at": int(time.time()),
             "clock": self.format_time(self.elapsed_seconds),
             "period": self.period_name,
             "type": type_,
             "side": side,
             "detail": detail,
-        })
+        }
+        if player:
+            entry["player"] = player
+        self.match_log.append(entry)
         if len(self.match_log) > self.MAX_LOG_ENTRIES:
             del self.match_log[0]
         self.log_version += 1
@@ -755,18 +775,19 @@ class ScoreboardState:
         self.home_suspensions = [s for s in self.home_suspensions if still_active(s)]
         self.away_suspensions = [s for s in self.away_suspensions if still_active(s)]
 
-    def add_suspension(self, side: str, duration: int = 120):
-        """Team-level 2-minute suspension (#88: no player number)."""
-        self._suspensions(side).append(Suspension(remaining=duration))
+    def add_suspension(self, side: str, duration: int = 120, player: str = ""):
+        """2-minute suspension (#91: optional manual jersey number)."""
+        self._suspensions(side).append(
+            Suspension(remaining=duration, player=player))
         self.clear_passive()
         self._announcement_timeout()
-        self.log_event("suspension", side=side)
+        self.log_event("suspension", side=side, player=player)
 
-    def add_suspension_home(self, duration: int = 120):
-        self.add_suspension("home", duration)
+    def add_suspension_home(self, duration: int = 120, player: str = ""):
+        self.add_suspension("home", duration, player)
 
-    def add_suspension_away(self, duration: int = 120):
-        self.add_suspension("away", duration)
+    def add_suspension_away(self, duration: int = 120, player: str = ""):
+        self.add_suspension("away", duration, player)
 
     def _announcement_timeout(self):
         """2:8a: mandatory clock stop for the suspension announcement."""
@@ -798,17 +819,20 @@ class ScoreboardState:
         self.home_cards = [c for c in self.home_cards if still_active(c)]
         self.away_cards = [c for c in self.away_cards if still_active(c)]
 
-    def add_card(self, side: str, color: str = "yellow", duration: int = 10):
-        """Team-level card (#88: no player number)."""
+    def add_card(self, side: str, color: str = "yellow", duration: int = 10,
+                 player: str = ""):
+        """Card (#91: optional manual jersey number)."""
         color = color if color in ("yellow", "red") else "yellow"
-        self._cards(side).append(Card(time.time(), duration, color))
-        self.log_event("card", side=side, detail=color)
+        self._cards(side).append(Card(time.time(), duration, color, player))
+        self.log_event("card", side=side, detail=color, player=player)
 
-    def add_card_home(self, color: str = "yellow", duration: int = 10):
-        self.add_card("home", color, duration)
+    def add_card_home(self, color: str = "yellow", duration: int = 10,
+                      player: str = ""):
+        self.add_card("home", color, duration, player)
 
-    def add_card_away(self, color: str = "yellow", duration: int = 10):
-        self.add_card("away", color, duration)
+    def add_card_away(self, color: str = "yellow", duration: int = 10,
+                      player: str = ""):
+        self.add_card("away", color, duration, player)
 
     def delete_card_home(self, index: int):
         if 0 <= index < len(self.home_cards):

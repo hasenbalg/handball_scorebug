@@ -220,6 +220,31 @@ class PunishmentProgressionTest(unittest.TestCase):
         self.assertFalse(hasattr(self.s, "home_suspension_counts"))
         self.assertFalse(hasattr(self.s, "home_disqualified"))
 
+    def test_manual_player_number_attaches(self):
+        # #91: web panel types the number by hand; deck sends plain true
+        self.s.add_suspension_home(player="7")
+        self.s.add_suspension_away()
+        self.assertEqual(self.s.home_suspensions[0].player, "7")
+        self.assertEqual(self.s.away_suspensions[0].player, "")
+        d = self.s.to_public_dict()
+        self.assertEqual(d["home_suspensions"][0]["player"], "7")
+        self.assertNotIn("player", d["away_suspensions"][0])
+
+    def test_apply_update_parses_manual_numbers(self):
+        apply_update(self.s, {"add_suspension_home": {"player": "#11"},
+                              "add_card_away": {"card": "red", "player": 9},
+                              "add_card_home": True})
+        self.assertEqual(self.s.home_suspensions[0].player, "11")
+        self.assertEqual(self.s.away_cards[0].player, "9")
+        self.assertEqual(self.s.away_cards[0].color, "red")
+        self.assertEqual(self.s.home_cards[0].player, "")
+
+    def test_log_carries_player_only_when_given(self):
+        self.s.add_suspension_home(player="7")
+        self.s.add_suspension_home()
+        self.assertEqual(self.s.match_log[-2].get("player"), "7")
+        self.assertNotIn("player", self.s.match_log[-1])
+
     def test_players_on_court_reflects_active_suspensions(self):
         d = self.s.to_public_dict()
         self.assertEqual(d["home_players_on_court"], 7)
@@ -235,9 +260,11 @@ class PunishmentProgressionTest(unittest.TestCase):
         self.s.reset()
         self.assertEqual(self.s.home_suspensions, [])
 
-    def test_legacy_load_ignores_player_fields(self):
+    def test_legacy_load_restores_player_number(self):
+        # #91: manual numbers survive a restart; deck entries stay ""
         blob = json.dumps({"home_suspensions": [
             {"player": "#4", "start_time": time.time(), "duration": 120},
+            {"start_time": time.time(), "duration": 120},
         ]})
 
         class FakeRedis:
@@ -250,7 +277,8 @@ class PunishmentProgressionTest(unittest.TestCase):
         finally:
             state_mod.r = original
         self.assertIn(s.home_suspensions[0].remaining, (119, 120))
-        self.assertFalse(hasattr(s.home_suspensions[0], "player"))
+        self.assertEqual(s.home_suspensions[0].player, "4")
+        self.assertEqual(s.home_suspensions[1].player, "")
 
 
 class ClockRulesTest(unittest.TestCase):

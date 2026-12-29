@@ -113,14 +113,17 @@ function renderBadges(container, suspensions, cards) {
     suspensions?.forEach(s => {
         const div = document.createElement("div");
         div.className = "penalty-badge";
-        div.textContent = formatTime(s.remaining);
+        // (#91) optional manual jersey number, typed in the web panel
+        div.textContent = (s.player ? "#" + s.player + " " : "")
+            + formatTime(s.remaining);
         container.appendChild(div);
     });
 
     cards?.forEach(c => {
         const div = document.createElement("div");
         div.className = `card-badge ${c.color.toLowerCase()}`;
-        div.textContent = c.color === "red" ? "RED" : "YELLOW";
+        div.textContent = (c.player ? "#" + c.player + " " : "")
+            + (c.color === "red" ? "RED" : "YELLOW");
         container.appendChild(div);
     });
 }

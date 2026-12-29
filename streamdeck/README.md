@@ -104,19 +104,17 @@ fixed): `home/away_score_change` (±1), `start_timer`, `stop_timer`,
 `timeout_home/away`, `side_change`, `referee_whistle`,
 `technical_timeout`, `next_period`, `passive_home/away/pass`.
 
-**`Buttons32`** — the XL grid from issue #81 (home left, away right,
-mirrored):
+**`Buttons32`** — the XL grid from issue #81, transcribed exactly from
+the sheet (home left, away right, mirrored; cells the sheet leaves
+empty stay blank black keys):
 
 ```
-row 1  Home Goal | TO Home | undo H | Timer Start | Timer Stop | undo A | TO Away | Away Goal
-row 2  Home 7m   | 7m miss H | Passive H | CLOCK | PERIOD | Passive A | 7m miss A | Away 7m
-row 3  TO undos, skip break, log undo, passive clear, hide/show, 7m start/stop
-row 4  yellow/2min/red Home | whistle | Reset(2x) | red/2min/yellow Away
+row 1  Home Goal | TO Home | — | Timer Start | Timer Stop | — | TO Away | Away Goal
+row 2  Home 7m   | 7m miss H | — | — | — | — | 7m miss A | Away 7m
+row 3  — — — — — — — —  (number-pad cells 16-23)
+row 4  yellow/2min/red Home | — | — | red/2min/yellow Away  (number-pad cells 24-31)
 ```
 
-- **Clock**: the two keys under the timer keys show the live game
-  clock and period name (repainted on every state update — one-second
-  resolution).
 - **Time-out policy (#81)**: the server enforces max 3 per match, 2
   per half, none in OT and one per team from match minute 55; the
   deck renders the TO key blank when `home/away_timeouts.available`
@@ -128,7 +126,9 @@ row 4  yellow/2min/red Home | whistle | Reset(2x) | red/2min/yellow Away
   45 s or on the number press. 7m throws use `home/away_7m` (goal)
   and `home/away_7m_miss`; cards/suspensions press with player
   `??` and rely on the pad.
-- **Reset** only fires on a double press within 2 s ("Press Again?").
+- Undo, passive, whistle, reset and utility actions are NOT on the
+  XL grid — the sheet leaves those cells empty; use the web panel
+  or the 15-key layout for them.
 
 When the scorebug protocol changes, update layout.go and the scorebug
 together.

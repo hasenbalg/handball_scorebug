@@ -92,78 +92,47 @@ func timeoutAvailable(s map[string]any, side string) bool {
 	return !ok || av
 }
 
-func clockLabel(s map[string]any) string {
-	if t, ok := s["time"].(string); ok && t != "" {
-		return t
-	}
-	return "--:--"
-}
-
-func periodLabel(s map[string]any) string {
-	if p, ok := s["period_name"].(string); ok && p != "" {
-		return p
-	}
-	return "—"
-}
-
-// Buttons32 is the XL grid (4 rows x 8 columns): home half on the
-// left, away half mirrored on the right, per the issue #81 sheet:
+// Buttons32 is the XL grid (4 rows x 8 columns), transcribed exactly
+// from the issue #81 sheet — home left, away right, mirrored; the
+// cells the sheet leaves empty stay blank black keys:
 //
-//	row 1: H Goal | TO-H | undo-H | Start | Stop | undo-A | TO-A | A Goal
-//	row 2: H 7m | 7m-H miss | pass-H | CLOCK | PERIOD | pass-A | 7m-A miss | A 7m
-//	row 3: utility block — doubles as number-pad cells 16-23
-//	row 4: yellow-H | 2min-H | red-H | whistle | reset | red-A | 2min-A | yellow-A
-//	       (doubles as number-pad cells 24-31)
+//	row 1: H Goal | TO-H | — | Start | Stop | — | TO-A | A Goal
+//	row 2: H 7m | 7m-H miss | — | — | — | — | 7m-A miss | A 7m
+//	row 3: — — — — — — — —   (number-pad cells 16-23)
+//	row 4: yellow-H | 2min-H | red-H | — | — | red-A | 2min-A | yellow-A
+//	       (number-pad cells 24-31)
 //
-// Card/suspension presses carry an empty dict so the server logs the
-// event with player "??"; the number pad then annotates it (#81).
+// Rows 3-4 double as the jersey-number pad (#81): a goal, 7m, card
+// or 2-min press flips them to 1-16 for 45 s. Card/suspension
+// presses carry an empty dict so the server logs the event with
+// player "??"; the pad then annotates it.
 var Buttons32 = []Button{
 	// row 1
 	{Label: "Home\nGoal", Press: map[string]any{"home_score_change": 1}, Color: "home", Pad: "home"},
 	{Label: "Timeout\nHome", Press: map[string]any{"timeout_home": true}, Color: "home", Quota: "home",
 		Hide: func(s map[string]any) bool { return !timeoutAvailable(s, "home") }},
-	{Label: "Home −1\nundo", Press: map[string]any{"home_score_change": -1}, Color: "home"},
+	{},
 	{Label: "Timer\nStart", Press: map[string]any{"start_timer": true},
 		Dot: func(s map[string]any) DotKind { return dotBool(!truthy(s["running"])) }},
 	{Label: "Timer\nStop", Press: map[string]any{"stop_timer": true},
 		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["running"])) }},
-	{Label: "Away −1\nundo", Press: map[string]any{"away_score_change": -1}, Color: "away"},
+	{},
 	{Label: "Timeout\nAway", Press: map[string]any{"timeout_away": true}, Color: "away", Quota: "away",
 		Hide: func(s map[string]any) bool { return !timeoutAvailable(s, "away") }},
 	{Label: "Away\nGoal", Press: map[string]any{"away_score_change": 1}, Color: "away", Pad: "away"},
 	// row 2
 	{Label: "Home\n7m", Press: map[string]any{"home_7m": true}, Color: "home", Pad: "home"},
 	{Label: "7m miss\nHome", Press: map[string]any{"home_7m_miss": true}, Color: "home", Pad: "home"},
-	{Label: "Passive\nHome", Press: map[string]any{"passive_home": true}, Color: "home",
-		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] == "home") }},
-	{Label: "00:00", LabelFn: clockLabel},
-	{Label: "—", LabelFn: periodLabel},
-	{Label: "Passive\nAway", Press: map[string]any{"passive_away": true}, Color: "away",
-		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] == "away") }},
+	{}, {}, {}, {},
 	{Label: "7m miss\nAway", Press: map[string]any{"away_7m_miss": true}, Color: "away", Pad: "away"},
 	{Label: "Away\n7m", Press: map[string]any{"away_7m": true}, Color: "away", Pad: "away"},
-	// row 3 — utility block, number-pad territory
-	{Label: "Home TO\nundo", Press: map[string]any{"undo_timeout_home": true}, Color: "home"},
-	{Label: "Away TO\nundo", Press: map[string]any{"undo_timeout_away": true}, Color: "away"},
-	{Label: "Skip\nBreak", Press: map[string]any{"skip_break": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["break_active"])) }},
-	{Label: "Log\nundo", Press: map[string]any{"log_delete_last": true}},
-	{Label: "Passive\nclear", Press: map[string]any{"passive_clear": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(s["passive_team"] != nil) }},
-	{Label: "Hide\nShow", Dynamic: func(s map[string]any) map[string]any {
-		return map[string]any{"hide_scorebug": !truthy(s["hide_scorebug"])}
-	}, Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["hide_scorebug"])) }},
-	{Label: "7m\nStart", Press: map[string]any{"shootout_start": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["shootout_active"])) }},
-	{Label: "7m\nStop", Press: map[string]any{"shootout_stop": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["shootout_active"])) }},
-	// row 4 — penalties (mirrored), number-pad territory
+	// row 3 — blank per sheet; number-pad cells
+	{}, {}, {}, {}, {}, {}, {}, {},
+	// row 4 — penalties (mirrored); number-pad cells
 	{Label: "Yellow\nHome", Press: map[string]any{"add_card_home": map[string]any{}}, Color: "home", Pad: "home"},
 	{Label: "2 min\nHome", Press: map[string]any{"add_suspension_home": map[string]any{}}, Color: "home", Pad: "home"},
 	{Label: "Red\nHome", Press: map[string]any{"add_card_home": map[string]any{"card": "red"}}, Color: "home", Pad: "home"},
-	{Label: "Whistle\n(2:8)", Press: map[string]any{"referee_whistle": true},
-		Dot: func(s map[string]any) DotKind { return dotBool(truthy(s["running"])) }},
-	{Label: "Reset\n(2x)", Press: map[string]any{"reset": true}, Confirm: 2 * time.Second},
+	{}, {},
 	{Label: "Red\nAway", Press: map[string]any{"add_card_away": map[string]any{"card": "red"}}, Color: "away", Pad: "away"},
 	{Label: "2 min\nAway", Press: map[string]any{"add_suspension_away": map[string]any{}}, Color: "away", Pad: "away"},
 	{Label: "Yellow\nAway", Press: map[string]any{"add_card_away": map[string]any{}}, Color: "away", Pad: "away"},

@@ -111,21 +111,19 @@ empty stay blank black keys):
 ```
 row 1  Home Goal | TO Home | — | Timer Start | Timer Stop | — | TO Away | Away Goal
 row 2  Home 7m   | 7m miss H | — | — | — | — | 7m miss A | Away 7m
-row 3  — — — — — — — —  (number-pad cells 16-23)
-row 4  yellow/2min/red Home | — | — | red/2min/yellow Away  (number-pad cells 24-31)
+row 3  — — — — — — — —
+row 4  yellow/2min/red Home | — | — | red/2min/yellow Away
 ```
 
 - **Time-out policy (#81)**: the server enforces max 3 per match, 2
   per half, none in OT and one per team from match minute 55; the
   deck renders the TO key blank when `home/away_timeouts.available`
   is false.
-- **Number pad**: pressing goal, 7m, 7m-miss, card or 2-min paints
-  jersey numbers 1–16 (team color) over rows 3–4; pressing a number
-  sends `annotate_last {side, player}` which attaches it to the
-  event (goals also update the scorer list). The pad lapses after
-  45 s or on the number press. 7m throws use `home/away_7m` (goal)
-  and `home/away_7m_miss`; cards/suspensions press with player
-  `??` and rely on the pad.
+- **Team-level penalties (#88)**: player numbers cannot be provided,
+  so the jersey-number pad and `annotate_last` were removed. 7m
+  throws use `home/away_7m` (goal) and `home/away_7m_miss`; cards
+  press `add_card_*: true` (yellow) or `{"card":"red"}`, suspensions
+  press `add_suspension_*: true`.
 - Undo, passive, whistle, reset and utility actions are NOT on the
   XL grid — the sheet leaves those cells empty; use the web panel
   or the 15-key layout for them.

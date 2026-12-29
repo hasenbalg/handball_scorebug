@@ -22,8 +22,8 @@ whistles itself.
 
 - **Broadcast overlay** (`/display`, transparent background) and a
   **cube variant** (`/cube`), both pushed live via WebSocket
-- **Score + scorer numbers** — optional `#` per goal, `GOAL #23` flash
-  on the overlay, goals-per-player in the export
+- **Score tracking** — goal events per team with match-log timeline
+(#88: player numbers were removed — they cannot be provided courtside)
 - **Game clock** with drift-free updates, referee-whistle stop (2:8),
   auto-stop on suspension announcements
 - **Match configuration** — match type, youth half lengths (2×30/2×25/
@@ -32,8 +32,8 @@ whistles itself.
   rules (coin toss before each OT period, R10 Comment) and automatic
   break timers (10-minute half-time, 5 min before OT, 1 min between OT
   halves)
-- **Suspensions** ticking on the game clock (2:8), automatic disqualification
-  marking on a player's 3rd suspension (16:5), reduced-players-on-court display
+- **Suspensions** ticking on the game clock (2:8), team-level (#88),
+reduced-players-on-court display (7 − active suspensions)
 - **Cards**, **team time-outs** with official quota flags (3 per match,
   2 per half, none in OT — 2:4 Comment, shown as dots on the overlay),
   **technical time-out** with countdown
@@ -44,7 +44,7 @@ whistles itself.
 - **Match log** — every event (goals, 2-min, cards, time-outs, passive
   signal, period changes, breaks) kept chronologically and **exported
   as CSV or JSON** (`/export/report.csv`, `/export/report.json`) with
-  goals-per-player and full timeline
+  the full event timeline
 - Redis-backed persistent state, survives restarts
 
 ## Keyboard shortcuts (control panel)

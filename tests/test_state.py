@@ -15,7 +15,7 @@ class SuspensionGameClockTest(unittest.TestCase):
 
     def test_suspension_advances_with_running_game_clock(self):
         s = ScoreboardState()
-        s.add_suspension_home("7")  # 120s default
+        s.add_suspension_home()  # 120s default
         s.running = True
         s.start_time = time.time() - 10
         s.update_time()
@@ -24,7 +24,7 @@ class SuspensionGameClockTest(unittest.TestCase):
 
     def test_suspension_frozen_while_clock_stopped(self):
         s = ScoreboardState()
-        s.add_suspension_home("7")
+        s.add_suspension_home()
         s.running = True
         s.start_time = time.time() - 5
         s.update_time()
@@ -39,7 +39,7 @@ class SuspensionGameClockTest(unittest.TestCase):
 
     def test_suspension_ticks_do_not_pass_period_cap(self):
         s = ScoreboardState()
-        s.add_suspension_home("7")
+        s.add_suspension_home()
         s.elapsed_seconds = 30 * 60 - 3  # period cap is 1800s
         s.running = True
         s.start_time = time.time() - 30
@@ -66,8 +66,8 @@ class SuspensionGameClockTest(unittest.TestCase):
 
     def test_cleanup_drops_expired_suspensions(self):
         s = ScoreboardState()
-        s.add_suspension_home("7")
-        s.add_suspension_away("11")
+        s.add_suspension_home()
+        s.add_suspension_away()
         s.home_suspensions[0].remaining = 0
         s.cleanup_suspensions()
         self.assertEqual(s.home_suspensions, [])
@@ -78,7 +78,7 @@ class SuspensionGameClockTest(unittest.TestCase):
             "home_suspensions": [
                 {"player": "9", "start_time": time.time() - 30, "duration": 120},
             ],
-        })
+        })  # legacy player key must be ignored (#88)
 
         class FakeRedis:
             def get(self, key):
@@ -205,57 +205,37 @@ class ShootoutProtocolTest(unittest.TestCase):
 
 
 class PunishmentProgressionTest(unittest.TestCase):
-    """16:5/16:6d: the third suspension of a player is a disqualification."""
+    """#88: player numbers cannot be provided — suspensions are
+    team-level; per-player 16:5 progression tracking is removed."""
 
     def setUp(self):
         self.s = ScoreboardState()
 
-    def test_counts_accumulate_and_dq_on_third(self):
-        self.s.add_suspension_home("7")
-        self.s.add_suspension_home("#7")   # same player, normalized
-        self.s.add_suspension_home("7")
-        self.assertEqual(self.s.home_suspension_counts["7"], 3)
-        self.assertEqual(self.s.home_disqualified, ["7"])
-        self.assertNotIn("11", self.s.away_disqualified)
-
-    def test_counts_survive_suspension_expiry(self):
-        self.s.add_suspension_home("9")
-        self.s.home_suspensions[0].remaining = 0
-        self.s.cleanup_suspensions()
-        self.assertEqual(self.s.home_suspensions, [])
-        self.assertEqual(self.s.home_suspension_counts["9"], 1)  # kept!
-
-    def test_undo_rolls_back_progression(self):
-        for _ in range(3):
-            self.s.add_suspension_home("7")
-            self.s.delete_suspension_home(0)  # operator undoes each
-        self.assertEqual(self.s.home_suspension_counts["7"], 0)
-        self.assertEqual(self.s.home_disqualified, [])
-
-    def test_two_players_third_suspension_each(self):
-        for p in ("7", "11"):
-            for _ in range(3):
-                self.s.add_suspension_away(p)
-        self.assertEqual(self.s.away_disqualified, ["7", "11"])
-        self.assertEqual(self.s.away_suspension_counts, {"7": 3, "11": 3})
+    def test_suspensions_are_team_level(self):
+        self.s.add_suspension_home()
+        self.s.add_suspension_home()
+        self.s.add_suspension_away()
+        self.assertEqual(len(self.s.home_suspensions), 2)
+        self.assertEqual(len(self.s.away_suspensions), 1)
+        self.assertFalse(hasattr(self.s, "home_suspension_counts"))
+        self.assertFalse(hasattr(self.s, "home_disqualified"))
 
     def test_players_on_court_reflects_active_suspensions(self):
         d = self.s.to_public_dict()
         self.assertEqual(d["home_players_on_court"], 7)
-        self.s.add_suspension_home("7")
-        self.s.add_suspension_home("11")
+        self.s.add_suspension_home()
+        self.s.add_suspension_home()
         d = self.s.to_public_dict()
         self.assertEqual(d["home_players_on_court"], 5)
         self.assertEqual(d["away_players_on_court"], 7)
 
-    def test_reset_clears_progression(self):
+    def test_reset_clears_suspensions(self):
         for _ in range(3):
-            self.s.add_suspension_home("7")
+            self.s.add_suspension_home()
         self.s.reset()
-        self.assertEqual(self.s.home_suspension_counts, {})
-        self.assertEqual(self.s.home_disqualified, [])
+        self.assertEqual(self.s.home_suspensions, [])
 
-    def test_legacy_load_gets_progression_defaults(self):
+    def test_legacy_load_ignores_player_fields(self):
         blob = json.dumps({"home_suspensions": [
             {"player": "#4", "start_time": time.time(), "duration": 120},
         ]})
@@ -269,9 +249,8 @@ class PunishmentProgressionTest(unittest.TestCase):
             s = ScoreboardState.load()
         finally:
             state_mod.r = original
-        self.assertEqual(s.home_suspensions[0].player, "4")
-        self.assertEqual(s.home_suspension_counts, {})
-        self.assertEqual(s.home_disqualified, [])
+        self.assertIn(s.home_suspensions[0].remaining, (119, 120))
+        self.assertFalse(hasattr(s.home_suspensions[0], "player"))
 
 
 class ClockRulesTest(unittest.TestCase):
@@ -462,18 +441,19 @@ class MatchLogTest(unittest.TestCase):
         self.assertEqual((e["type"], e["side"], e["clock"]), ("goal", "home", "05:00"))
         self.assertEqual(e["period"], "1st Half")
 
-    def test_suspension_and_dq_logged(self):
+    def test_suspensions_logged_team_level(self):
+        # #88: no player field, no automatic DQ progression
         for _ in range(3):
-            self.s.add_suspension_home("7")
-        types = [(e["type"], e.get("player")) for e in self.s.match_log]
-        self.assertEqual(types, [("suspension", "7")] * 3 + [("disqualification", "7")])
+            self.s.add_suspension_home()
+        types = [e["type"] for e in self.s.match_log]
+        self.assertEqual(types, ["suspension"] * 3)
+        self.assertNotIn("player", self.s.match_log[0])
 
     def test_card_normalizes_color_and_logs(self):
-        self.s.add_card_home("#3", color=None)
+        self.s.add_card_home(color=None)
         e = self.s.match_log[-1]
-        self.assertEqual((e["type"], e["detail"]), ("card", "yellow"))
+        self.assertEqual((e["type"], e["side"], e["detail"]), ("card", "home", "yellow"))
         self.assertEqual(self.s.home_cards[0].color, "yellow")
-        self.assertEqual(self.s.home_cards[0].player, "3")
 
     def test_period_changes_logged_only_on_change(self):
         self.s.next_period()
@@ -529,45 +509,37 @@ class MatchLogTest(unittest.TestCase):
         self.assertEqual(s.match_log, [])
 
 
-class ScorerTest(unittest.TestCase):
-    """#4: scorer number recorded per goal, brief overlay flash."""
+class GoalTest(unittest.TestCase):
+    """#4/#88: goals increment and log; no scorer numbers."""
 
     def setUp(self):
         self.s = ScoreboardState()
 
-    def test_goal_records_scorer_and_logs(self):
-        self.s.goal("home", "#23")
-        self.s.goal("home", "23")
+    def test_goal_logs_without_player(self):
         self.s.goal("home")
-        self.assertEqual(self.s.home_score, 3)
-        self.assertEqual(self.s.home_goal_scorers, ["23", "23", None])
+        self.s.goal("home")
+        self.assertEqual(self.s.home_score, 2)
         goals = [e for e in self.s.match_log if e["type"] == "goal"]
-        self.assertEqual([e["player"] for e in goals], ["23", "23", None])
+        self.assertEqual(len(goals), 2)
+        self.assertNotIn("player", goals[0])
 
-    def test_last_scorer_exposed(self):
-        self.s.goal("away", "7")
-        ls = self.s.to_public_dict()["last_scorer"]
-        self.assertEqual((ls["side"], ls["player"]), ("away", "7"))
-
-    def test_undo_goal_pops_scorer_and_clears_flash(self):
-        self.s.goal("home", "9")
+    def test_undo_goal(self):
+        self.s.goal("home")
         self.s.undo_goal("home")
         self.assertEqual(self.s.home_score, 0)
-        self.assertEqual(self.s.home_goal_scorers, [])
-        self.assertIsNone(self.s.to_public_dict()["last_scorer"])
+        self.s.undo_goal("away")  # floor at 0
+        self.assertEqual(self.s.away_score, 0)
 
-    def test_undo_other_side_keeps_flash(self):
-        self.s.goal("home", "9")
-        self.s.undo_goal("away")  # nothing to undo away
-        self.assertIsNotNone(self.s.last_scorer)  # home flash untouched
+    def test_public_dict_has_no_scorer_fields(self):
+        self.s.goal("home")
+        d = self.s.to_public_dict()
+        self.assertNotIn("home_goal_scorers", d)
+        self.assertNotIn("last_scorer", d)
 
-    def test_reset_clears_scorers(self):
-        self.s.goal("home", "1")
+    def test_reset_clears_score(self):
+        self.s.goal("home")
         self.s.reset()
-        self.assertEqual(self.s.home_goal_scorers, [])
-        self.assertIsNone(self.s.last_scorer)
-
-
+        self.assertEqual(self.s.home_score, 0)
 
 
 class TimeoutQuotaTest(unittest.TestCase):
@@ -783,29 +755,26 @@ class ExportReportTest(unittest.TestCase):
                     sys.modules[name] = orig
             sys.modules.pop("app", None)
 
-    def test_goals_per_player(self):
-        g = self.export._goals_per_player(["7", "7", "11", None])
-        self.assertEqual(g, {"7": 2, "": 1, "11": 1})
-
     def test_report_shape(self):
+        # #88: no goals_per_player section — player numbers are gone
         s = ScoreboardState()
         s.home_team, s.away_team = "Eagles", "Ducks"
-        s.goal("home", "7")
-        s.goal("away", "3")
-        s.add_suspension_home("9")
+        s.goal("home")
+        s.goal("away")
+        s.add_suspension_home()
         r = self.export.build_report(s)
         self.assertEqual(r["final_score"], {"home": 1, "away": 1})
-        self.assertEqual(r["goals_per_player"]["home"], {"7": 1})
+        self.assertNotIn("goals_per_player", r)
         self.assertEqual([e["type"] for e in r["match_log"]],
                          ["goal", "goal", "suspension"])
 
     def test_csv_contains_header_and_timeline(self):
         s = ScoreboardState()
         s.home_team = "A Team"
-        s.goal("home", "7")
+        s.goal("home")
         csv_text = self.export.report_csv(self.export.build_report(s))
         self.assertIn("A Team", csv_text)
-        self.assertIn("Goals per player", csv_text)
+        self.assertNotIn("Goals per player", csv_text)
         self.assertIn("Timeline", csv_text)
         self.assertIn("goal", csv_text)
 
@@ -867,10 +836,9 @@ class ApplyUpdateTest(unittest.TestCase):
         self.assertEqual(s.away_color, "#00ff00")
 
     def test_text_fields_truncated(self):
-        s = self._apply({"home_team": "x" * 500, "home_score_change": 1,
-                         "home_scorer": "9" * 50})
+        s = self._apply({"home_team": "x" * 500, "home_score_change": 1})
         self.assertEqual(len(s.home_team), 60)
-        self.assertEqual(s.home_goal_scorers, ["9" * 12])
+        self.assertEqual(s.home_score, 1)
 
     def test_set_time_clamped_to_period_cap(self):
         s = self._apply({"set_time": "99:99"})
@@ -889,14 +857,20 @@ class ApplyUpdateTest(unittest.TestCase):
         self.assertIsInstance(s.home_team, str)
 
     def test_normal_flow_still_works(self):
-        s = self._apply({"home_score_change": 2, "home_scorer": "7"})
+        s = self._apply({"home_score_change": 2})
         self.assertEqual(s.home_score, 2)
-        self.assertEqual(s.home_goal_scorers, ["7", "7"])
         self.assertEqual([e["type"] for e in s.match_log], ["goal", "goal"])
         s = self._apply({"referee_whistle": True}, s)
         self.assertTrue(s.running)
         s = self._apply({"side_change": True}, s)
         self.assertEqual(s.away_score, 2)
+
+    def test_legacy_player_payloads_tolerated(self):
+        # old decks/clients may still send player dicts — number ignored
+        s = self._apply({"add_suspension_home": {"player": "7"},
+                         "add_card_away": {"player": "9", "card": "red"}})
+        self.assertEqual(len(s.home_suspensions), 1)
+        self.assertEqual(s.away_cards[0].color, "red")
 
 
 class _FakePipe:
@@ -1033,9 +1007,9 @@ class SideChangeDataSwapTest(unittest.TestCase):
         s = ScoreboardState(home_team="A", away_team="B")
         s.home_score, s.away_score = 3, 1
         s.home_color, s.away_color = "#111", "#222"
-        s.add_suspension_home("7")
-        s.add_card_home("9", "yellow")
-        s.goal("home", "7")
+        s.add_suspension_home()
+        s.add_card_home("yellow")
+        s.goal("home")
         s.start_timeout_home()
         s.set_passive("home")
         s.start_shootout("home")
@@ -1045,11 +1019,7 @@ class SideChangeDataSwapTest(unittest.TestCase):
         self.assertEqual((s.home_team, s.away_team), ("B", "A"))
         self.assertEqual((s.home_score, s.away_score), (1, 4))  # goal() added one
         self.assertEqual((s.home_color, s.away_color), ("#222", "#111"))
-        self.assertEqual(s.away_goal_scorers, ["7"])   # goals follow team A
-        self.assertEqual(s.home_goal_scorers, [])
         self.assertEqual(len(s.away_suspensions), 1)
-        self.assertEqual(s.away_suspension_counts.get("7"), 1)
-        self.assertIsNone(s.home_suspension_counts.get("7"))
         self.assertEqual(len(s.away_cards), 1)
         self.assertEqual(s.away_timeouts_taken, ["half1"])
         self.assertIsNotNone(s.away_timeout_end)
@@ -1057,36 +1027,34 @@ class SideChangeDataSwapTest(unittest.TestCase):
         self.assertEqual(s.passive_team, "away")       # signal follows team A
         self.assertEqual(s.shootout_starting_team, "away")
 
-    def test_halftime_auto_swap_keeps_scorers_with_teams(self):
+    def test_halftime_auto_swap_keeps_scores_with_teams(self):
         # The real-world path: 2nd Half entry auto-swaps ends.
-        s = ScoreboardState()
-        s.goal("away", "9")            # team B scores in half 1
+        s = ScoreboardState(home_team="A", away_team="B")
+        s.goal("away")                 # team B scores in half 1
         s.next_period()                # -> 2nd Half, auto side_change
         self.assertEqual(s.period_name, "2nd Half")
-        s.goal("home", "12")           # team B (now home slot) scores again
-        self.assertEqual(s.home_goal_scorers, ["9", "12"])
-        self.assertEqual(s.away_goal_scorers, [])
+        s.goal("home")                 # team B (now home slot) scores again
+        self.assertEqual(s.home_score, 2)
+        self.assertEqual(s.away_score, 0)
 
-    def test_suspension_progression_follows_team_across_sides(self):
-        # 16:5: three suspensions of the SAME PLAYER must accumulate even
-        # across the halftime side change.
+    def test_suspensions_follow_team_across_sides(self):
+        # #88: team-level suspensions must follow the TEAM, not the slot
         s = ScoreboardState()
-        s.add_suspension_home("7")
+        s.add_suspension_home()
         s.side_change()                # team moves to the away slot
-        s.add_suspension_away("7")
-        self.assertEqual(s.away_suspension_counts["7"], 2)
-        self.assertIsNone(s.home_suspension_counts.get("7"))
+        s.add_suspension_away()
+        self.assertEqual(len(s.away_suspensions), 2)
+        self.assertEqual(s.home_suspensions, [])
         s.side_change()                # and back again
-        s.add_suspension_home("7")
-        self.assertEqual(s.home_suspension_counts["7"], 3)
-        self.assertIn("7", s.home_disqualified)
+        s.add_suspension_home()
+        self.assertEqual(len(s.home_suspensions), 3)
 
 
     def test_double_side_change_is_identity(self):
         from dataclasses import asdict
         s = ScoreboardState()
-        s.goal("home", "7")
-        s.add_card_away("11", "red")
+        s.goal("home")
+        s.add_card_away("red")
         s.set_passive("away")
         before = asdict(s)
         s.side_change()

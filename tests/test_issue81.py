@@ -75,59 +75,52 @@ class TimeoutPolicyTest(unittest.TestCase):
 
 
 class SevenMetreTest(unittest.TestCase):
-    """#81: in-game 7m goal/miss actions."""
+    """#81/#88: in-game 7m goal/miss actions (team-level, no numbers)."""
 
     def setUp(self):
         self.s = ScoreboardState()
 
     def test_seven_m_goal_scores_and_tags_log(self):
-        apply_update(self.s, {"home_7m": 9})
+        apply_update(self.s, {"home_7m": True})
         self.assertEqual(self.s.home_score, 1)
         entry = self.s.match_log[-1]
         self.assertEqual(entry["type"], "goal")
         self.assertEqual(entry["detail"], "7m")
-        self.assertEqual(entry["player"], "9")
-        self.assertEqual(self.s.home_goal_scorers[-1], "9")
+        self.assertNotIn("player", entry)
 
     def test_seven_m_miss_no_score_but_logged(self):
-        apply_update(self.s, {"away_7m_miss": "7"})
+        apply_update(self.s, {"away_7m_miss": True})
         self.assertEqual(self.s.away_score, 0)
         entry = self.s.match_log[-1]
         self.assertEqual(entry["type"], "7m")
         self.assertEqual(entry["detail"], "miss")
         self.assertEqual(entry["side"], "away")
-        self.assertEqual(entry["player"], "7")
+
+    def test_legacy_number_payload_still_tolerated(self):
+        # old deck builds may send a number as the value — ignored
+        apply_update(self.s, {"home_7m": 9})
+        self.assertEqual(self.s.home_score, 1)
 
 
-class AnnotateLastTest(unittest.TestCase):
-    """#81: the deck's number pad attaches the jersey number after the
-    event was already applied."""
+class NoPlayerNumbersTest(unittest.TestCase):
+    """#88: the whole player-number surface is gone from the state."""
 
-    def setUp(self):
-        self.s = ScoreboardState()
+    def test_apply_update_has_no_scorer_or_annotate_keys(self):
+        s = ScoreboardState()
+        apply_update(s, {"home_score_change": 1, "home_scorer": "7",
+                         "annotate_last": {"side": "home", "player": 7}})
+        self.assertEqual(s.home_score, 1)
+        self.assertFalse(hasattr(s, "annotate_last"))
+        self.assertFalse(hasattr(s, "home_goal_scorers"))
 
-    def test_annotates_last_goal(self):
-        apply_update(self.s, {"home_score_change": 1})
-        self.assertIsNone(self.s.match_log[-1]["player"])
-        self.assertTrue(self.s.annotate_last("home", 11))
-        self.assertEqual(self.s.match_log[-1]["player"], "11")
-        self.assertEqual(self.s.home_goal_scorers[-1], "11")
-        self.assertEqual(self.s.last_scorer["player"], "11")
-
-    def test_only_unannotated_events_of_that_side(self):
-        apply_update(self.s, {"home_score_change": 1})
-        apply_update(self.s, {"away_score_change": 1})
-        self.assertFalse(self.s.annotate_last("away", 5) is False)
-        self.assertEqual(self.s.match_log[-1]["player"], "5")
-        self.assertEqual(self.s.match_log[0]["player"], None)
-
-    def test_annotate_via_apply_update(self):
-        apply_update(self.s, {"away_7m_miss": True})
-        apply_update(self.s, {"annotate_last": {"side": "away", "player": 3}})
-        self.assertEqual(self.s.match_log[-1]["player"], "3")
-
-    def test_no_target_returns_false(self):
-        self.assertFalse(self.s.annotate_last("home", 7))
+    def test_card_and_suspension_apply_without_player(self):
+        s = ScoreboardState()
+        apply_update(s, {"add_card_home": True,
+                         "add_card_away": {"card": "red"},
+                         "add_suspension_home": True})
+        self.assertEqual(s.home_cards[0].color, "yellow")
+        self.assertEqual(s.away_cards[0].color, "red")
+        self.assertEqual(len(s.home_suspensions), 1)
 
 
 if __name__ == "__main__":

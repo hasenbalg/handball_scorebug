@@ -204,5 +204,5 @@ async function tick(){
   }
  }catch(e){ conn.innerHTML = '<span class=bad>&#9679; window lost controller</span>'; }
 }
-tick(); setInterval(tick, 2000);
+tick(); setInterval(tick, 500);
 </script></body></html>`

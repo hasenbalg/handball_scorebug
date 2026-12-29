@@ -17,11 +17,6 @@ else:
 REDIS_KEY = "scoreboard_state"
 
 
-def _player_key(player) -> str:
-    """Normalize a player identifier: '#7', ' 7 ' and '7' are the same player."""
-    return str(player).strip().lstrip("#")
-
-
 MAX_CAS_RETRIES = 5
 
 
@@ -71,7 +66,6 @@ def mutate(fn):
 MAX_SCORE = 999
 MAX_SCORE_CHANGE = 10
 MAX_NAME_LEN = 60
-MAX_PLAYER_LEN = 12
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 
 
@@ -89,9 +83,6 @@ def _text(value, limit):
 def apply_update(state, data):
     """Apply one validated update payload to state (mutate() wraps this
     in the Redis CAS transaction)."""
-
-    def player(v):
-        return _text(v, MAX_PLAYER_LEN)
 
     # Team names
     if "home_team" in data:
@@ -112,15 +103,13 @@ def apply_update(state, data):
             v = _safe_int(data[f"{side}_score"])
             if v is not None:
                 setattr(state, f"{side}_score", max(0, min(MAX_SCORE, v)))
-        # +/- are goals with optional scorer (#4); absolute set via
+        # +/- are goals (#4, #88: no player numbers); absolute set via
         # "Save / Push" is a correction and deliberately not logged.
         change = _safe_int(data.get(f"{side}_score_change"), 0) or 0
         change = max(-MAX_SCORE_CHANGE, min(MAX_SCORE_CHANGE, change))
         if change > 0:
-            scorer = data.get(f"{side}_scorer")
-            scorer = player(scorer) if scorer else None
             for _ in range(change):
-                state.goal(side, scorer)
+                state.goal(side)
         elif change < 0:
             for _ in range(-change):
                 state.undo_goal(side)
@@ -157,52 +146,39 @@ def apply_update(state, data):
         if idx is not None:
             state.set_period_index(idx)
 
-    # Suspensions
+    # Suspensions (#88: team-level, no player numbers; legacy payloads
+    # carrying a player dict are accepted and the number ignored)
     for side in ("home", "away"):
         key = f"add_suspension_{side}"
         if key in data:
-            susp = data[key]
-            p = susp.get("player", "??") if isinstance(susp, dict) else susp
-            p = str(p).strip() or "??"
-            getattr(state, f"add_suspension_{side}")(player(p))
+            state.add_suspension(side)
         key = f"delete_suspension_{side}"
         if key in data:
             idx = _safe_int(data[key])
             if idx is not None:
                 getattr(state, f"delete_suspension_{side}")(idx)
 
-    # Cards
+    # Cards (#88: team-level; value bool or {"card": "red"})
     for side in ("home", "away"):
         key = f"add_card_{side}"
         if key in data:
             card = data[key]
-            if isinstance(card, dict):
-                getattr(state, f"add_card_{side}")(player(card.get("player", "??")),
-                                                   card.get("card"))
-            else:
-                getattr(state, f"add_card_{side}")(player(str(card).strip() or "??"), None)
+            color = card.get("card") if isinstance(card, dict) else None
+            getattr(state, f"add_card_{side}")(color)
         key = f"delete_card_{side}"
         if key in data:
             idx = _safe_int(data[key])
             if idx is not None:
                 getattr(state, f"delete_card_{side}")(idx)
 
-    # In-game 7-metre throws (#81): value may be bool or a player number
+    # In-game 7-metre throws (#81/#88: plain bool, no player number)
     for side in ("home", "away"):
         key = f"{side}_7m"
         if key in data and data[key]:
-            v = data[key]
-            state.seven_m(side, v if not isinstance(v, bool) else None, scored=True)
+            state.seven_m(side, scored=True)
         key = f"{side}_7m_miss"
         if key in data and data[key]:
-            v = data[key]
-            state.seven_m(side, v if not isinstance(v, bool) else None, scored=False)
-
-    # Number-pad annotation (#81): attach a number to the last event
-    if data.get("annotate_last"):
-        a = data["annotate_last"]
-        if isinstance(a, dict) and a.get("side") in ("home", "away"):
-            state.annotate_last(a["side"], a.get("player", "??"))
+            state.seven_m(side, scored=False)
 
     # Timeouts
     if data.get("timeout_home"):
@@ -299,10 +275,9 @@ class ScoreboardState:
     away_suspensions: list = field(default_factory=list)
     # Cumulative suspensions per player, kept after the suspension expires
     # (16:5: a third suspension of the same player is a disqualification)
-    home_suspension_counts: dict = field(default_factory=dict)
-    away_suspension_counts: dict = field(default_factory=dict)
-    home_disqualified: list = field(default_factory=list)
-    away_disqualified: list = field(default_factory=list)
+    # (#88) per-player suspension progression and disqualified lists
+    # removed: jersey numbers cannot be provided, operators track 16:5
+    # progression themselves.
 
     # Cards
     home_cards: list = field(default_factory=list)
@@ -341,10 +316,7 @@ class ScoreboardState:
     # value, so a cleared log still counts as a change.
     log_version: int = 0
 
-    # Goals per player + last-scorer flash (#4)
-    home_goal_scorers: list = field(default_factory=list)
-    away_goal_scorers: list = field(default_factory=list)
-    last_scorer: dict | None = None
+    # (#88) goal_scorers + last_scorer flash removed
     # Team time-out quota, per 2:4 Comment (#1): entries are period
     # slots ("half1" | "half2" | "ot"); max 3 per match, max 2 per half,
     # none in overtime. Violations are flagged, never blocked (operator
@@ -384,10 +356,7 @@ class ScoreboardState:
         # Backward compatibility defaults
         data.setdefault("home_suspensions", [])
         data.setdefault("away_suspensions", [])
-        data.setdefault("home_suspension_counts", {})
-        data.setdefault("away_suspension_counts", {})
-        data.setdefault("home_disqualified", [])
-        data.setdefault("away_disqualified", [])
+
         data.setdefault("auto_stop_on_suspension", True)
         data.setdefault("second_half_absolute", False)
         data.setdefault("match_type", "league")
@@ -400,8 +369,7 @@ class ScoreboardState:
         data.setdefault("break_end", None)
         data.setdefault("passive_team", None)
         data.setdefault("passive_passes", None)
-        data.setdefault("home_goal_scorers", [])
-        data.setdefault("away_goal_scorers", [])
+
         data.setdefault("home_timeouts_taken", [])
         data.setdefault("away_timeouts_taken", [])
         data.setdefault("home_color", "#005eff")
@@ -422,7 +390,7 @@ class ScoreboardState:
                         start = s.get("start_time") or 0
                         duration = s.get("duration") or 0
                         remaining = max(0, int(duration - (time.time() - start)))
-                    out.append(Suspension(player=_player_key(s.get("player") or "??"), remaining=remaining))
+                    out.append(Suspension(remaining=remaining))
                 else:
                     out.append(s)
             return out
@@ -436,7 +404,6 @@ class ScoreboardState:
             for c in lst:
                 if isinstance(c, dict):
                     out.append(Card(
-                        player=c.get("player"),
                         start_time=c.get("start_time"),
                         duration=c.get("duration"),
                         color=c.get("color")
@@ -468,15 +435,16 @@ class ScoreboardState:
     MAX_LOG_ENTRIES = 1000
 
     def log_event(self, type_: str, side: str | None = None,
-                  player: str | None = None, detail: str | None = None):
-        """Append one event to the chronological match log."""
+                  detail: str | None = None):
+        """Append one event to the chronological match log.
+        (#88) entries carry no player field — old blobs may still have
+        one; renderers must treat a missing player as normal."""
         self.match_log.append({
             "at": int(time.time()),
             "clock": self.format_time(self.elapsed_seconds),
             "period": self.period_name,
             "type": type_,
             "side": side,
-            "player": player,
             "detail": detail,
         })
         if len(self.match_log) > self.MAX_LOG_ENTRIES:
@@ -489,70 +457,36 @@ class ScoreboardState:
             self.match_log.pop()
             self.log_version += 1
 
-    def seven_m(self, side: str, player=None, scored: bool = True):
-        """In-game 7-metre throw (#81): a goal counts as a normal goal but
-        is tagged in the log; a miss scores nothing but ends the passive
-        phase and is logged for the number-pad flow."""
-        key = _player_key(player) if player else None
+    def seven_m(self, side: str, scored: bool = True):
+        """In-game 7-metre throw (#81/#88): a goal counts as a normal
+        goal but is tagged in the log; a miss scores nothing but ends
+        the passive phase."""
         if scored:
-            self.goal(side, key)
+            self.goal(side)
             if self.match_log:
                 self.match_log[-1]["detail"] = "7m"
                 self.log_version += 1
         else:
             self.clear_passive()  # a shot ends the 7:4 phase
-            self.log_event("7m", side=side, player=key, detail="miss")
+            self.log_event("7m", side=side, detail="miss")
 
-    def annotate_last(self, side: str, player) -> bool:
-        """Attach a jersey number to the most recent unannotated event of
-        this side (goal / 7m / card / suspension). Backs the deck's
-        number pad: the event lands immediately, the number follows."""
-        key = _player_key(player)
-        annotatable = ("goal", "7m", "card", "suspension")
-        for entry in reversed(self.match_log):
-            if (entry.get("side") == side and entry.get("type") in annotatable
-                    and entry.get("player") in (None, "", "??")):
-                entry["player"] = key
-                self.log_version += 1
-                if entry["type"] == "goal":
-                    scorers = (self.home_goal_scorers if side == "home"
-                               else self.away_goal_scorers)
-                    for i in range(len(scorers) - 1, -1, -1):
-                        if scorers[i] in (None, "", "??"):
-                            scorers[i] = key
-                            break
-                    if self.last_scorer and self.last_scorer.get("player") in (None, "", "??"):
-                        self.last_scorer["player"] = key
-                return True
-        return False
+    # ----- Score (#4, #88: no scorers) -----
 
-    # ----- Score / scorers (#4) -----
-
-    def goal(self, side: str, scorer: str | None = None):
-        """Increment score; optionally record scorer number (#4)."""
-        key = _player_key(scorer) if scorer else None
+    def goal(self, side: str):
+        """Increment score."""
         if side == "away":
             self.away_score += 1
-            self.away_goal_scorers.append(key)
         else:
             self.home_score += 1
-            self.home_goal_scorers.append(key)
-        self.last_scorer = {"side": side, "player": key, "at": int(time.time())}
         self.clear_passive()  # a shot ends the 7:4 phase
-        self.log_event("goal", side=side, player=key)
+        self.log_event("goal", side=side)
 
     def undo_goal(self, side: str):
-        """Correct a mis-clicked goal: remove score, scorer and flash."""
+        """Correct a mis-clicked goal."""
         if side == "away":
             self.away_score = max(0, self.away_score - 1)
-            if self.away_goal_scorers:
-                self.away_goal_scorers.pop()
         else:
             self.home_score = max(0, self.home_score - 1)
-            if self.home_goal_scorers:
-                self.home_goal_scorers.pop()
-        if self.last_scorer and self.last_scorer.get("side") == side:
-            self.last_scorer = None
         self.clear_passive()  # goal or correction: new situation, 7:4 reset
 
     # ----- Passive play (#3) -----
@@ -806,6 +740,12 @@ class ScoreboardState:
 
     # ----- Suspensions -----
 
+    def _suspensions(self, side: str) -> list:
+        return self.home_suspensions if side == "home" else self.away_suspensions
+
+    def _cards(self, side: str) -> list:
+        return self.home_cards if side == "home" else self.away_cards
+
     def cleanup_suspensions(self):
         def still_active(s):
             # Suspensions are measured on the game clock; load() already
@@ -815,37 +755,18 @@ class ScoreboardState:
         self.home_suspensions = [s for s in self.home_suspensions if still_active(s)]
         self.away_suspensions = [s for s in self.away_suspensions if still_active(s)]
 
-    def _register_suspension(self, counts: dict, disqualified: list, key: str):
-        counts[key] = counts.get(key, 0) + 1
-        if counts[key] >= 3 and key not in disqualified:
-            disqualified.append(key)  # 16:5/16:6d: third suspension = disqualification
-
-    def _revoke_suspension(self, counts: dict, disqualified: list, key: str):
-        # Undo of a mis-click: roll the progression back with it
-        if counts.get(key):
-            counts[key] -= 1
-            if counts[key] < 3 and key in disqualified:
-                disqualified.remove(key)
-
-    def add_suspension_home(self, player: str, duration: int = 120):
-        key = _player_key(player)
-        self.home_suspensions.append(Suspension(key, duration))
-        self._register_suspension(self.home_suspension_counts, self.home_disqualified, key)
+    def add_suspension(self, side: str, duration: int = 120):
+        """Team-level 2-minute suspension (#88: no player number)."""
+        self._suspensions(side).append(Suspension(remaining=duration))
         self.clear_passive()
         self._announcement_timeout()
-        self.log_event("suspension", side="home", player=key)
-        if self.home_suspension_counts.get(key) == 3:
-            self.log_event("disqualification", side="home", player=key)
+        self.log_event("suspension", side=side)
 
-    def add_suspension_away(self, player: str, duration: int = 120):
-        key = _player_key(player)
-        self.away_suspensions.append(Suspension(key, duration))
-        self._register_suspension(self.away_suspension_counts, self.away_disqualified, key)
-        self.clear_passive()
-        self._announcement_timeout()
-        self.log_event("suspension", side="away", player=key)
-        if self.away_suspension_counts.get(key) == 3:
-            self.log_event("disqualification", side="away", player=key)
+    def add_suspension_home(self, duration: int = 120):
+        self.add_suspension("home", duration)
+
+    def add_suspension_away(self, duration: int = 120):
+        self.add_suspension("away", duration)
 
     def _announcement_timeout(self):
         """2:8a: mandatory clock stop for the suspension announcement."""
@@ -854,15 +775,11 @@ class ScoreboardState:
 
     def delete_suspension_home(self, index: int):
         if 0 <= index < len(self.home_suspensions):
-            s = self.home_suspensions.pop(index)
-            if isinstance(s, Suspension):
-                self._revoke_suspension(self.home_suspension_counts, self.home_disqualified, _player_key(s.player))
+            self.home_suspensions.pop(index)
 
     def delete_suspension_away(self, index: int):
         if 0 <= index < len(self.away_suspensions):
-            s = self.away_suspensions.pop(index)
-            if isinstance(s, Suspension):
-                self._revoke_suspension(self.away_suspension_counts, self.away_disqualified, _player_key(s.player))
+            self.away_suspensions.pop(index)
 
 
     # ----- Cards -----
@@ -881,17 +798,17 @@ class ScoreboardState:
         self.home_cards = [c for c in self.home_cards if still_active(c)]
         self.away_cards = [c for c in self.away_cards if still_active(c)]
 
-    def add_card_home(self, player: str, color: str = "yellow", duration: int = 10):
-        key = _player_key(player)
+    def add_card(self, side: str, color: str = "yellow", duration: int = 10):
+        """Team-level card (#88: no player number)."""
         color = color if color in ("yellow", "red") else "yellow"
-        self.home_cards.append(Card(key, time.time(), duration, color))
-        self.log_event("card", side="home", player=key, detail=color)
+        self._cards(side).append(Card(time.time(), duration, color))
+        self.log_event("card", side=side, detail=color)
 
-    def add_card_away(self, player: str, color: str = "yellow", duration: int = 10):
-        key = _player_key(player)
-        color = color if color in ("yellow", "red") else "yellow"
-        self.away_cards.append(Card(key, time.time(), duration, color))
-        self.log_event("card", side="away", player=key, detail=color)
+    def add_card_home(self, color: str = "yellow", duration: int = 10):
+        self.add_card("home", color, duration)
+
+    def add_card_away(self, color: str = "yellow", duration: int = 10):
+        self.add_card("away", color, duration)
 
     def delete_card_home(self, index: int):
         if 0 <= index < len(self.home_cards):
@@ -967,10 +884,6 @@ class ScoreboardState:
         self.start_time = None
         self.home_suspensions = []
         self.away_suspensions = []
-        self.home_suspension_counts = {}
-        self.away_suspension_counts = {}
-        self.home_disqualified = []
-        self.away_disqualified = []
         self.home_cards = []
         self.away_cards = []
         self.home_timeout_end = None
@@ -988,9 +901,6 @@ class ScoreboardState:
         self.passive_team = None
         self.passive_passes = None
         self.break_end = None
-        self.home_goal_scorers = []
-        self.away_goal_scorers = []
-        self.last_scorer = None
         self.home_timeouts_taken = []
         self.away_timeouts_taken = []
 
@@ -1064,13 +974,10 @@ class ScoreboardState:
 
     def side_change(self):
         """Swap ends: EVERYTHING keyed by home/away must follow the team,
-        not the slot — team names, colors, scores, suspensions (and their
-        progression counts / DQ lists), cards, goal scorers, taken
-        time-outs, running team time-outs, passive signal and shootout
-        state. Halftime auto-swap (next_period) made per-slot data leak
-        across teams: 2nd-half goals landed in the other team's scorer
-        list and the 16:5 three-suspension progression was tracked per
-        slot instead of per team."""
+        not the slot — team names, colors, scores, suspensions, cards,
+        taken time-outs, running team time-outs, passive signal and
+        shootout state. Halftime auto-swap (next_period) made per-slot
+        data leak across teams before the swap list existed."""
         def flip(side):
             if side == "home":
                 return "away"
@@ -1083,10 +990,7 @@ class ScoreboardState:
             ("home_color", "away_color"),
             ("home_score", "away_score"),
             ("home_suspensions", "away_suspensions"),
-            ("home_suspension_counts", "away_suspension_counts"),
-            ("home_disqualified", "away_disqualified"),
             ("home_cards", "away_cards"),
-            ("home_goal_scorers", "away_goal_scorers"),
             ("home_timeouts_taken", "away_timeouts_taken"),
             ("home_timeout_end", "away_timeout_end"),
             ("home_shootout", "away_shootout"),
@@ -1123,10 +1027,6 @@ class ScoreboardState:
             "away_color": self.away_color,
             "home_suspensions": [s.to_dict() for s in self.home_suspensions],
             "away_suspensions": [s.to_dict() for s in self.away_suspensions],
-            "home_suspension_counts": self.home_suspension_counts,
-            "away_suspension_counts": self.away_suspension_counts,
-            "home_disqualified": self.home_disqualified,
-            "away_disqualified": self.away_disqualified,
             # On-court players: 7 minus players currently serving suspensions
             "home_players_on_court": max(0, 7 - len(self.home_suspensions)),
             "away_players_on_court": max(0, 7 - len(self.away_suspensions)),
@@ -1160,9 +1060,7 @@ class ScoreboardState:
             "passive_team": self.passive_team,
             "passive_passes": self.passive_passes,
             "passive_expired": self.passive_team is not None and self.passive_passes == 0,
-            "home_goal_scorers": self.home_goal_scorers,
-            "away_goal_scorers": self.away_goal_scorers,
-            "last_scorer": self.last_scorer,
+
             "home_timeouts": self._timeout_quota(
                 self.home_timeouts_taken, *self._quota_args()),
             "away_timeouts": self._timeout_quota(

@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestLayoutCounts(t *testing.T) {
 	if len(Buttons15) != 15 {
@@ -158,9 +161,6 @@ func TestXLGridMatchesIssue81Sheet(t *testing.T) {
 			}
 		}
 	}
-	if Buttons32[0].Pad != "home" || Buttons32[7].Pad != "away" {
-		t.Error("goal keys must arm their team's number pad")
-	}
 	if Buttons32[26].Press["add_card_home"].(map[string]any)["card"] != "red" {
 		t.Error("key 26 must be the red home card")
 	}
@@ -181,32 +181,18 @@ func TestXLTimeoutKeysHideWhenExhausted(t *testing.T) {
 	}
 }
 
-func TestXLNumberPadContract(t *testing.T) {
-	lo, hi, ok := PadRange(32)
-	if !ok || lo != 16 || hi != 31 {
-		t.Fatalf("XL pad range = %d..%d (%v)", lo, hi, ok)
-	}
-	if _, _, ok := PadRange(15); ok {
-		t.Error("15-key deck has no pad")
-	}
-	vis := PadVisuals(map[string]any{"home_color": "#0af"}, "home")
-	if len(vis) != 16 || vis[0].Label != "1" || vis[15].Label != "16" {
-		t.Errorf("pad visuals wrong: %d entries", len(vis))
-	}
-	if vis[0].Color != "#0af" {
-		t.Errorf("pad must use the team color, got %q", vis[0].Color)
-	}
-}
-
-func TestXLPenaltyPressesUseAnonymousPlaceholder(t *testing.T) {
-	// empty dict => server logs player "??", the pad annotates after
+func TestXLPenaltiesAreTeamLevel(t *testing.T) {
+	// #88: no player numbers — yellow/suspension press plain true,
+	// red carries only the color dict
 	for _, i := range []int{24, 25, 30, 31} {
 		for _, v := range Buttons32[i].Press {
-			m, ok := v.(map[string]any)
-			if !ok || len(m) != 0 {
-				t.Errorf("key %d must press an empty dict payload, got %v", i, v)
+			if v != true {
+				t.Errorf("key %d must press plain true, got %v", i, v)
 			}
 		}
+	}
+	if v := Buttons32[26].Press["add_card_home"]; fmt.Sprint(v) != "map[card:red]" {
+		t.Errorf("red card must carry {card: red}, got %v", v)
 	}
 }
 

@@ -105,31 +105,22 @@ function checkGoalAnimation(state) {
 // -----------------------------
 const setText = (id, value) => (document.getElementById(id).textContent = value);
 
-function renderBadges(container, suspensions, cards, disqualified) {
+// (#88) badges are team-level: no jersey numbers exist. Suspension
+// badges show the remaining game time; card badges show the color.
+function renderBadges(container, suspensions, cards) {
     container.innerHTML = "";
 
     suspensions?.forEach(s => {
         const div = document.createElement("div");
-        const dq = (disqualified || []).includes(s.player);
-        div.className = "penalty-badge" + (dq ? " disqualified" : "");
-        div.textContent = `#${s.player} ${formatTime(s.remaining)}${dq ? " DQ" : ""}`;
+        div.className = "penalty-badge";
+        div.textContent = formatTime(s.remaining);
         container.appendChild(div);
-    });
-
-    // Disqualified players whose suspension already expired: keep visible
-    (disqualified || []).forEach(p => {
-        if (!suspensions?.some(s => s.player === p)) {
-            const div = document.createElement("div");
-            div.className = "penalty-badge disqualified";
-            div.textContent = `#${p} DQ`;
-            container.appendChild(div);
-        }
     });
 
     cards?.forEach(c => {
         const div = document.createElement("div");
         div.className = `card-badge ${c.color.toLowerCase()}`;
-        div.textContent = `#${c.player}`;
+        div.textContent = c.color === "red" ? "RED" : "YELLOW";
         container.appendChild(div);
     });
 }
@@ -217,14 +208,12 @@ socket.on("state_update", (state) => {
     renderBadges(
         document.getElementById("home_badges"),
         state.home_suspensions,
-        state.home_cards,
-        state.home_disqualified
+        state.home_cards
     );
     renderBadges(
         document.getElementById("away_badges"),
         state.away_suspensions,
-        state.away_cards,
-        state.away_disqualified
+        state.away_cards
     );
 
     // Timeouts
@@ -243,20 +232,6 @@ socket.on("state_update", (state) => {
         state.technical_timeout_active,
         state.technical_timeout_remaining
     );
-
-    // Last-scorer flash (#4): show for ~6s after the goal
-    const now = Date.now() / 1000;
-    for (const side of ["home", "away"]) {
-        const el = document.getElementById("scorer_" + side);
-        if (!el) continue;
-        const ls = state.last_scorer;
-        if (ls && ls.side === side && ls.player && now - ls.at < 6) {
-            el.textContent = `GOAL #${ls.player}`;
-            el.style.display = "block";
-        } else {
-            el.style.display = "none";
-        }
-    }
 
     // Break timer (#7)
     const brk = document.getElementById("break_indicator");

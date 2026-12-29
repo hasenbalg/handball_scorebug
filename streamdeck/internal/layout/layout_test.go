@@ -15,10 +15,15 @@ func TestLayoutCounts(t *testing.T) {
 	if BoundKeys(32) != 32 {
 		t.Errorf("XL must bind 32, got %d", BoundKeys(32))
 	}
-	for i, b := range Buttons32 {
-		if b.Press == nil && b.Dynamic == nil && b.LabelFn == nil {
-			t.Errorf("XL button %d has no payload source and no display role", i)
+	// the sheet labels exactly 16 cells; the rest stay blank black keys
+	live := 0
+	for _, b := range Buttons32 {
+		if b.Press != nil || b.Dynamic != nil || b.LabelFn != nil {
+			live++
 		}
+	}
+	if live != 16 {
+		t.Errorf("sheet has 16 labelled cells, grid binds %d", live)
 	}
 }
 
@@ -117,14 +122,12 @@ func TestRunningDots(t *testing.T) {
 // --- XL grid (#81) --------------------------------------------------
 
 func TestXLGridMatchesIssue81Sheet(t *testing.T) {
-	// row 1: goal/TO/undo flanking the timer keys
+	// transcription of the sheet: labelled cell -> action
 	checks := map[int]string{
 		0:  "home_score_change",
 		1:  "timeout_home",
-		2:  "home_score_change",
 		3:  "start_timer",
 		4:  "stop_timer",
-		5:  "away_score_change",
 		6:  "timeout_away",
 		7:  "away_score_change",
 		8:  "home_7m",
@@ -141,6 +144,18 @@ func TestXLGridMatchesIssue81Sheet(t *testing.T) {
 	for i, action := range checks {
 		if _, ok := Buttons32[i].Press[action]; !ok {
 			t.Errorf("XL key %d must carry %v, has %v", i, action, Buttons32[i].Press)
+		}
+	}
+	// every cell the sheet leaves empty must be a dead blank key
+	for i := range Buttons32 {
+		_, labelled := checks[i]
+		if !labelled && (Buttons32[i].Press != nil || Buttons32[i].Label != "") {
+			t.Errorf("XL key %d must be blank per sheet, has %+v", i, Buttons32[i])
+		}
+		if !labelled {
+			if v := KeyVisuals(Buttons32[i], map[string]any{}); v != (Visual{}) {
+				t.Errorf("blank key %d renders %+v", i, v)
+			}
 		}
 	}
 	if Buttons32[0].Pad != "home" || Buttons32[7].Pad != "away" {
@@ -163,22 +178,6 @@ func TestXLTimeoutKeysHideWhenExhausted(t *testing.T) {
 	// older server without the flag: keep the key
 	if v := KeyVisuals(Buttons32[1], map[string]any{}); v.Label == "" {
 		t.Error("missing availability flag must keep the key visible")
-	}
-}
-
-func TestXLClockAndPeriodKeys(t *testing.T) {
-	st := map[string]any{"time": "42:17", "period_name": "2nd Half"}
-	if v := KeyVisuals(Buttons32[11], st); v.Label != "42:17" {
-		t.Errorf("clock key = %q", v.Label)
-	}
-	if v := KeyVisuals(Buttons32[12], st); v.Label != "2nd Half" {
-		t.Errorf("period key = %q", v.Label)
-	}
-	if v := KeyVisuals(Buttons32[11], map[string]any{}); v.Label != "--:--" {
-		t.Errorf("clock key without state = %q", v.Label)
-	}
-	if Buttons32[11].Press != nil || Buttons32[12].Press != nil {
-		t.Error("display keys must not emit payloads")
 	}
 }
 
@@ -211,49 +210,3 @@ func TestXLPenaltyPressesUseAnonymousPlaceholder(t *testing.T) {
 	}
 }
 
-func TestHideToggleFollowsState(t *testing.T) {
-	hidden := map[string]any{"hide_scorebug": true}
-	if KeyVisuals(Buttons32[21], hidden).Dot != DotWhite {
-		t.Error("hide key should dot while hidden")
-	}
-	if p := Buttons32[21].PressFor(hidden); p["hide_scorebug"] != false {
-		t.Errorf("press while hidden must un-hide, got %v", p)
-	}
-	if p := Buttons32[21].PressFor(map[string]any{}); p["hide_scorebug"] != true {
-		t.Errorf("press while visible must hide, got %v", p)
-	}
-}
-
-func TestResetNeedsDoublePress(t *testing.T) {
-	var reset *Button
-	for i := range Buttons32 {
-		if _, ok := Buttons32[i].Press["reset"]; ok {
-			reset = &Buttons32[i]
-		} else if Buttons32[i].Confirm > 0 {
-			t.Errorf("only reset may require confirmation (button %d)", i)
-		}
-	}
-	if reset == nil || reset.Confirm <= 0 {
-		t.Fatal("reset button must exist with a confirm window")
-	}
-}
-
-func TestShootoutDots(t *testing.T) {
-	on := map[string]any{"shootout_active": true}
-	if KeyVisuals(Buttons32[22], on).Dot != DotWhite ||
-		KeyVisuals(Buttons32[23], on).Dot != DotWhite {
-		t.Error("7m start/stop should dot while shootout active")
-	}
-	if KeyVisuals(Buttons32[22], map[string]any{}).Dot != DotNone {
-		t.Error("7m start must not dot otherwise")
-	}
-}
-
-func TestPassiveClearAndBreakDots(t *testing.T) {
-	if KeyVisuals(Buttons32[20], map[string]any{"passive_team": "home"}).Dot != DotWhite {
-		t.Error("passive clear should dot while passive is armed")
-	}
-	if v := KeyVisuals(Buttons32[18], map[string]any{"break_active": true}); v.Dot != DotWhite {
-		t.Errorf("break_active should light the skip key, got %v", v.Dot)
-	}
-}

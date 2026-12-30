@@ -188,17 +188,15 @@
                 <button class="red-card-btn-bg" onclick="addCard('away', 'red')">Red Card Away</button>
             </div>
 
-                    <h3>Active Cards</h3>
-                    <div class="cards-lists">
-                        <div>
-                            <strong>Home</strong>
-                            <ul id="cards_list_home"></ul>
-                        </div>
-                        <div>
-                            <strong>Away</strong>
-                            <ul id="cards_list_away"></ul>
-                        </div>
-                    </div>
+            <h3>Active Cards</h3>
+            <div class="cards-lists">
+                <div>
+                    <strong>Home</strong>
+                    <ul id="cards_list_home"></ul>
+                </div>
+                <div>
+                    <strong>Away</strong>
+                    <ul id="cards_list_away"></ul>
                 </div>
             </div>
         </div>
@@ -256,7 +254,7 @@
         </div>
 
         <!-- PASSIVE PLAY (#3) -->
-        <div class="panel">
+        <div class="control-section">
             <h2>Passive Play (7:4)</h2>
             <div class="passive-row">
                 <button id="btn_passive_home" onclick="sendUpdate({ passive_home: true })">⚠ Passive Home</button>
@@ -268,7 +266,7 @@
         </div>
 
         <!-- MATCH LOG / EVENT TIMELINE (#5) -->
-        <div class="log-panel">
+        <div class="control-section log-panel">
             <h2>Match Log</h2>
             <div id="match_log"></div>
             <button onclick="sendUpdate({ log_delete_last: true })">Delete last entry</button>
@@ -280,6 +278,12 @@
             <a href="/display" target="_blank">Stream</a>
         </div>
 
+        <div class="control-section">
+            <h2>Export</h2>
+            <a class="save-button export-btn" href="/export/report.csv" download>Export CSV</a>
+            <a class="save-button export-btn" href="/export/report.json" download>Export JSON</a>
+        </div>
+
         <div class="control-section download-tile">
             <h2>Stream Deck</h2>
             <a class="save-button" href="/download/streamdeck-linux-amd64" download>&#11015; Linux</a>
@@ -288,12 +292,6 @@
             Missing? Rebuild with
             <code>docker compose --profile build run --rm builder</code></p>
         </div>
-    </div>
-
-    <!-- Match report export (#12) -->
-    <div class="export-row">
-        <a class="save-button" href="/export/report.csv" download>Export CSV</a>
-        <a class="save-button" href="/export/report.json" download>Export JSON</a>
     </div>
 
     <script src="{{ url_for('static', filename='control.js') }}"></script>
